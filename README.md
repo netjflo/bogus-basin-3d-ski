@@ -1,19 +1,18 @@
 # ⛷ Bogus Basin 3D — Ski Map & GPS Run Tracker
 
-A mobile-first 3D ski map and run tracker for **Bogus Basin Mountain Recreation Area** (Boise, Idaho).
+A mobile-first, Apple-Maps-style 3D ski map and GPS run tracker for **Bogus Basin Mountain Recreation Area** (Boise, Idaho).
 
-- **Real 3D mountain out of the box (no API key needed)**: real terrain from USGS 3DEP elevation (bundled for the resort, plus live AWS Terrain Tiles for the surroundings) with Esri World Imagery satellite draped on top.
-- **Google Earth Photorealistic 3D Tiles**: optional. Paste your own Google Maps API key in Settings.
-- **Real Bogus Basin data from OpenStreetMap**: 163 downhill run segments (107 named runs), plus nordic, snowshoe and uphill routes; 11 lifts (7 chairs + 4 carpets) with 84 towers; peaks and lodges.
-- **Slope-angle overlay** computed from the real DEM: < 15° green, 15–25° blue, 25–30° yellow, 30–35° orange, 35–45° red, > 45° purple. Has an opacity slider, and you can tap a legend row to show only that slope band.
-- **Live GPS**: a pulsing skier beacon with a heading arrow and a Follow-Me 3D chase cam. The HUD shows speed, max speed, elevation, local slope angle, vertical, distance and time.
-- **Run recorder**: Record, Pause and Save. Your track is drawn on the mountain and colored by speed (blue < 15, cyan 15–25, yellow 25–35, orange 35–45, red 45+ mph).
-- **Run history** is stored on your phone. Tap a run to see its track in 3D, its stats and a speed/elevation chart. You can export a **.gpx** or delete the run.
-- **Simulate Ski Run** sends a physics-based skier down a real Bogus Basin trail, so you can test the tracking, colored track, slope readout and saving from your couch.
-- **Tap any run or lift** to see its difficulty, length, vertical, and average and max slope angle (from the DEM). Tap bare terrain to see the elevation and slope angle at that spot.
-- **Camera presets**: Full Mountain, Deer Point, Superior, Pine Creek, Morning Star, Showcase, Base Lodge.
-- **Layer panel**: switch between Google 3D and Satellite 3D, toggle the slope overlay, filter trails by difficulty, show lifts and places, and set vertical exaggeration from 1× to 3×.
-- **Installable PWA**: add it to your home screen. It caches the app, the resort data and recently viewed tiles.
+- **Custom Three.js alpine terrain engine:** a 450k-triangle mesh built from the bundled USGS 3DEP elevation grid with 1.35× relief. The custom GLSL shader adds sunlit snow, glacial-blue ambient light, soft cast shadows and cavity AO, pine-forest tint (with ski runs kept clear), rock on cliffs, snow sparkle, and contour lines every 100 ft and 500 ft.
+- **Map styles:** Winter 3D (default) and Satellite 3D (Esri imagery draped on the mesh). Earth 3D uses Google Photorealistic 3D Tiles; it only appears after you paste your own key, and the Cesium code it needs only loads when you pick Earth.
+- **Lighting:** Daylight, Alpenglow and Night ski (the runs glow at night).
+- **Slope-angle overlay, off by default:** computed per pixel on the GPU in 6 bands (<15°, 15–25°, 25–30°, 30–35°, 35–45°, >45°), with an opacity control and tap-to-isolate legend.
+- **Raised run lines:** difficulty-colored lines that float just above the snow, outlined so they stand out (green, blue, black with a white outline, double black with a red outline).
+- **3D chairlifts:** metal towers, sagging cables and moving chairs.
+- **Labels:** only six collision-tested landmark labels show at overview zoom. Run and lift names appear when you zoom in. Tap a run, lift or terrain spot for a highlight and an info card.
+- **Live GPS:** a glowing skier chevron with a pulse ring, a follow camera, and a live track colored by speed.
+- **Recording and history:** Record, Pause and Save. Saved runs keep a speed/elevation chart, GPX export and delete.
+- **Simulator:** 4 physics-based descents along real trails.
+- **Clean glass UI:** thin-line SVG icons, a compact action bar, and live readouts that only appear while GPS, recording or a simulation is running. Installs as a home-screen web app.
 
 ## Open the live app
 
@@ -60,7 +59,7 @@ npm run verify       # validate bundled GeoJSON / DEM / overlay assets
 npm run build:data   # re-fetch OSM + DEM and rebuild public/data (python3 + numpy + Pillow)
 ```
 
-Stack: Vite + TypeScript + CesiumJS (static assets copied by `vite-plugin-static-copy`, `base: './'`).
+Stack: Vite + TypeScript + Three.js (custom GLSL terrain, fat lines, bloom). CesiumJS is lazy-loaded only for Google Earth 3D mode (`vite-plugin-static-copy`, `base: './'`).
 
 ### Data files (`public/data`)
 

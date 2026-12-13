@@ -1,65 +1,7 @@
-import * as Cesium from 'cesium';
 import { Dem, haversine, bearing, M2FT, MPS2MPH } from './dem';
 import type { TrackPoint, SessionStats } from './storage';
 
 export interface Fix { t: number; lat: number; lon: number; acc: number; speedMps: number | null; heading: number | null; altM: number | null; sim: boolean }
-
-export const SPEED_BUCKETS = [
-  { max: 15, color: '#3b82f6', label: '< 15' },
-  { max: 25, color: '#22d3ee', label: '15–25' },
-  { max: 35, color: '#facc15', label: '25–35' },
-  { max: 45, color: '#fb923c', label: '35–45' },
-  { max: Infinity, color: '#ef4444', label: '45+' },
-];
-export const bucketOf = (mph: number) => SPEED_BUCKETS.findIndex((b) => mph < b.max);
-
-/** Draws a speed-coloured track draped on the terrain. */
-export class TrackRenderer {
-  readonly ds: Cesium.CustomDataSource;
-  private live: Cesium.Cartesian3[] = [];
-  private liveBucket = -1;
-  private liveEntity?: Cesium.Entity;
-  /** heightFn returns the (exaggerated) ground height in metres; the track floats just above it so it is always visible. */
-  constructor(viewer: Cesium.Viewer, name: string, private heightFn: (lat: number, lon: number) => number) {
-    this.ds = new Cesium.CustomDataSource(name);
-    viewer.dataSources.add(this.ds);
-  }
-  clear() { this.ds.entities.removeAll(); this.live = []; this.liveBucket = -1; this.liveEntity = undefined; }
-  private seg(positions: Cesium.Cartesian3[] | Cesium.CallbackProperty, bucket: number) {
-    const c = Cesium.Color.fromCssColorString(SPEED_BUCKETS[bucket].color);
-    return this.ds.entities.add({ polyline: { positions: positions as any, width: 6, arcType: Cesium.ArcType.NONE,
-      material: new Cesium.PolylineOutlineMaterialProperty({ color: c, outlineColor: Cesium.Color.BLACK.withAlpha(0.6), outlineWidth: 1.5 }),
-      depthFailMaterial: new Cesium.ColorMaterialProperty(c.withAlpha(0.55)) } });
-  }
-  private cart(lat: number, lon: number) { return Cesium.Cartesian3.fromDegrees(lon, lat, this.heightFn(lat, lon) + 2.5); }
-  add(lat: number, lon: number, mph: number) {
-    const p = this.cart(lat, lon);
-    const b = bucketOf(mph);
-    if (b !== this.liveBucket || this.live.length > 40) {
-      if (this.liveEntity && this.live.length >= 2) {
-        const frozen = this.live.slice();
-        this.ds.entities.remove(this.liveEntity);
-        this.seg(frozen, this.liveBucket);
-      } else if (this.liveEntity) this.ds.entities.remove(this.liveEntity);
-      const last = this.live[this.live.length - 1];
-      this.live = last ? [last] : [];
-      this.liveBucket = b;
-      const ref = this.live;
-      this.liveEntity = this.seg(new Cesium.CallbackProperty(() => (ref.length >= 2 ? ref : undefined), false), b);
-    }
-    this.live.push(p);
-  }
-  drawStatic(points: TrackPoint[]) {
-    this.clear();
-    let cur: Cesium.Cartesian3[] = []; let b = -1;
-    for (const pt of points) {
-      const nb = bucketOf(pt[4]); const c = this.cart(pt[1], pt[2]);
-      if (nb !== b && cur.length) { cur.push(c); if (cur.length >= 2) this.seg(cur, b); cur = []; }
-      b = nb; cur.push(c);
-    }
-    if (cur.length >= 2) this.seg(cur, b);
-  }
-}
 
 /** Live session stats + point recording. */
 export class Recorder {
