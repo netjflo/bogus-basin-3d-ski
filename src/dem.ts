@@ -64,7 +64,18 @@ export class Dem {
   slopeAt(lat: number, lon: number): number | undefined {
     return this.inside(lat, lon) ? this.bil(this.slope, lat, lon) : undefined;
   }
+  /** Downhill gradient direction: aspect in degrees (0 = north-facing) + downhill unit-ish vector (east, north). */
+  aspectAt(lat: number, lon: number): { aspect: number; gx: number; gy: number } | undefined {
+    if (!this.inside(lat, lon)) return undefined;
+    const d = 15, dLat = d / 111320, dLon = d / (111320 * Math.cos((lat * Math.PI) / 180));
+    const e = (a: number, b: number) => this.bil(this.elev, a, b);
+    const dzdx = (e(lat, lon + dLon) - e(lat, lon - dLon)) / (2 * d);
+    const dzdy = (e(lat + dLat, lon) - e(lat - dLat, lon)) / (2 * d);
+    return { aspect: ((Math.atan2(-dzdx, -dzdy) * 180) / Math.PI + 360) % 360, gx: -dzdx, gy: -dzdy };
+  }
 }
+
+export const compass8 = (deg: number) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((deg % 360) + 360) % 360) / 45) % 8];
 
 export const M2FT = 3.28084;
 export const MPS2MPH = 2.236936;

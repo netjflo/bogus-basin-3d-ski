@@ -1,328 +1,370 @@
+import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
-import * as THREE from 'three';
-import { Dem, M2FT, MPS2MPH } from './dem';
-import { Engine, GROUP_STYLE, SPEED_COLORS, speedIdx, type Group, type Light, type TrailRec, type LiftRec } from './engine';
+import maplibregl from 'maplibre-gl';
+import { Dem, M2FT, MPS2MPH, haversine, bearing as brg, compass8 } from './dem';
 import { Gps, Recorder, Simulator, type Fix, type SimRoute } from './tracker';
-import { addSession, deleteSession, loadSessions, thin, toGpx, download, type Session } from './storage';
+import { addSession, deleteSession, loadSessions, thin, toGpx, download, type Session, type TrackPoint } from './storage';
 import { I, diffIcon } from './icons';
+import { buildStyle, addPillImages, GROUPS, groupOf, groupInfo, MAJOR_POIS, speedHex, type Group } from './map';
 import type { GoogleView } from './google';
 
 const DATA = './data/';
-const KEY = 'bb3d.googleKey';
+const GKEY = 'bb3d.googleKey';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (t: any) => String(t ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c] as string));
 const fmtTime = (s: number) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+const n0 = (v: number) => Math.round(v).toLocaleString('en-US');
 let toastT = 0;
 const toast = (m: string, ms = 2800) => { const t = $('toast'); t.textContent = m; t.classList.remove('hidden'); clearTimeout(toastT); toastT = window.setTimeout(() => t.classList.add('hidden'), ms); };
+const EMPTY: any = { type: 'FeatureCollection', features: [] };
+const angDiff = (a: number, b: number) => ((b - a + 540) % 360) - 180;
+
+function lineMid(coords: number[][]): [number, number] {
+  let L = 0; const seg: number[] = [];
+  for (let i = 1; i < coords.length; i++) { const d = haversine(coords[i - 1][1], coords[i - 1][0], coords[i][1], coords[i][0]); seg.push(d); L += d; }
+  let acc = 0;
+  for (let i = 0; i < seg.length; i++) { if (acc + seg[i] >= L / 2) { const t = (L / 2 - acc) / (seg[i] || 1); return [coords[i][0] + (coords[i + 1][0] - coords[i][0]) * t, coords[i][1] + (coords[i + 1][1] - coords[i][1]) * t]; } acc += seg[i]; }
+  return [coords[0][0], coords[0][1]];
+}
 
 async function boot() {
-  const [dem, trails, lifts, pois, sims] = await Promise.all([
+  const [dem, trails, lifts, pois, sims, slopeMeta] = await Promise.all([
     Dem.load(DATA + 'bogus-dem.json'),
     fetch(DATA + 'bogus-trails.geojson').then((r) => r.json()),
     fetch(DATA + 'bogus-lifts.geojson').then((r) => r.json()),
     fetch(DATA + 'bogus-pois.geojson').then((r) => r.json()),
     fetch(DATA + 'sim-routes.json').then((r) => r.json()),
+    fetch(DATA + 'bogus-slope-overlay.json').then((r) => r.json()),
   ]);
   const routes: SimRoute[] = sims.routes;
-  const eng = new Engine($('stage'), dem);
-  await eng.init({ trails, lifts });
-  (window as any).bb3d = { eng };
 
-  // ------------------------------------------------ icons
-  $('brandMark').innerHTML = I.mountain;
-  const toolIcons: Record<string, string> = { views: I.camera, layers: I.layers, history: I.history, settings: I.settings };
-  document.querySelectorAll<HTMLButtonElement>('.tool').forEach((b) => (b.innerHTML = toolIcons[b.dataset.panel!]));
+  // ---------------------------------------------------------------- data prep
+  trails.features.forEach((f: any, i: number) => { f.id = i; f.properties.group = groupOf(f.properties); f.properties.name = f.properties.name || ''; });
+  lifts.features.forEach((f: any, i: number) => { f.id = i; });
+  const liftLines = lifts.features.filter((f: any) => f.geometry.type === 'LineString');
+  const liftLabels = { type: 'FeatureCollection', features: liftLines.map((f: any) => ({ type: 'Feature', properties: { name: f.properties.name, type: f.properties.type,
+    short: String(f.properties.name).replace(/\s*Chair\s*/i, ' ').replace(/\s+#\d+$/, '').replace(/\s+/g, ' ').trim() }, geometry: { type: 'Point', coordinates: lineMid(f.geometry.coordinates) } })) };
+  const seen = new Set<string>();
+  pois.features = pois.features.filter((f: any) => { const k = f.properties.name; if (seen.has(k)) return false; seen.add(k); return true; });
+  pois.features.forEach((f: any) => { const p = f.properties; p.label = p.name.replace('J. R. Simplot Lodge', 'Simplot Lodge').replace('Frontier Point Nordic Lodge', 'Frontier Point'); p.elevTxt = p.kind === 'peak' && p.elev_ft ? '  ' + n0(p.elev_ft) + ' ft' : ''; });
+
+  // dominant fall-line of the front side -> camera looks uphill at it
+  let gx = 0, gy = 0;
+  const downhill = trails.features.filter((f: any) => f.properties.type === 'downhill' && f.geometry.type === 'LineString');
+  for (const f of downhill) for (const c of f.geometry.coordinates) { if (c[0] > -116.085) continue; const a = dem.aspectAt(c[1], c[0]); if (a) { const m = Math.hypot(a.gx, a.gy) || 1; gx += a.gx / m; gy += a.gy / m; } }
+  const faceAspect = ((Math.atan2(gx, gy) * 180) / Math.PI + 360) % 360;
+  const VIEW_BEARING = (faceAspect + 180) % 360;
+  const bb = new maplibregl.LngLatBounds();
+  downhill.forEach((f: any) => f.geometry.coordinates.forEach((c: number[]) => bb.extend([c[0], c[1]])));
+  const mobile = () => innerWidth < 600;
+  const frontC = (() => { const ps = ['Shafer Butte', 'Deer Point', 'J. R. Simplot Lodge', 'Pioneer Lodge'].map((n) => pois.features.find((x: any) => x.properties.name === n)?.geometry.coordinates).filter(Boolean); return [ps.reduce((a: number, c: number[]) => a + c[0], 0) / ps.length, ps.reduce((a: number, c: number[]) => a + c[1], 0) / ps.length] as [number, number]; })();
+
+  // ---------------------------------------------------------------- map
+  const map = new maplibregl.Map({
+    container: 'map',
+    style: buildStyle({ trails, lifts, liftLabels, pois, slopeBounds: slopeMeta.bounds }),
+    center: bb.getCenter(), zoom: mobile() ? 13.4 : 13.9, pitch: 62, bearing: VIEW_BEARING, maxPitch: 85, minZoom: 9, maxZoom: 18.5,
+    attributionControl: false, canvasContextAttributes: { antialias: true }, fadeDuration: 220, dragRotate: true, pitchWithRotate: true, touchPitch: true,
+  } as any);
+  map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
+  map.on('styleimagemissing', (e: any) => addPillImages(map, e.id));
+  (window as any).bb3d = { map, dem };
+
+  // ---------------------------------------------------------------- chrome icons
+  $('brandMark').innerHTML = I.mountain; $('brandChev').innerHTML = I.chev; $('tCompass').innerHTML = I.compass;
+  const stackIcons: Record<string, string> = { layers: I.layers, history: I.history, settings: I.settings };
+  document.querySelectorAll<HTMLButtonElement>('.sbtn[data-panel]').forEach((b) => (b.innerHTML = stackIcons[b.dataset.panel!]));
   document.querySelectorAll('.x').forEach((b) => (b.innerHTML = I.close));
-  const setAct = (id: string, icon: string, label?: string) => { const b = $(id); b.querySelector('i')!.outerHTML = '<i>' + icon + '</i>'; if (label) b.querySelector('span')!.textContent = label; };
+  $('gClose').innerHTML = I.close + '<span>Close Earth</span>';
+  const setAct = (id: string, icon: string, label?: string) => { const b = $(id); b.querySelector('i')!.innerHTML = icon; if (label) b.querySelector('span')!.textContent = label; };
   setAct('aGps', I.gps); setAct('aFollow', I.follow); setAct('aRecord', I.record); setAct('aSave', I.save); setAct('aSim', I.play); setAct('aSlope', I.slope);
 
-  // ------------------------------------------------ camera presets
-  const poi = (name: string) => { const f = pois.features.find((x: any) => x.properties.name === name); return eng.local(f.geometry.coordinates[1], f.geometry.coordinates[0]); };
-  const lift = (prefix: string) => eng.lifts.find((l) => String(l.props.name).startsWith(prefix))!;
-  const center = eng.trails.filter((t) => t.group !== 'nordic').reduce((a, t) => a.add(t.mid), new THREE.Vector3()).divideScalar(Math.max(1, eng.trails.filter((t) => t.group !== 'nordic').length));
-  const VIEWS = [
-    { name: 'Full Mountain', icon: I.mountain, t: center, h: 352, p: -33, r: innerWidth < 600 ? 7600 : 5300 },
-    { name: 'Deer Point', icon: I.peak, t: poi('Deer Point'), h: 20, p: -26, r: 1700 },
-    { name: 'Superior', icon: I.lift, t: lift('Superior').mid, h: 70, p: -24, r: 1900 },
-    { name: 'Pine Creek', icon: I.lift, t: lift('Pine Creek').mid, h: 200, p: -26, r: 2100 },
-    { name: 'Morning Star', icon: I.lift, t: lift('Morning Star').mid, h: 330, p: -24, r: 1600 },
-    { name: 'Showcase', icon: I.lift, t: lift('Showcase').mid, h: 10, p: -24, r: 1300 },
-    { name: 'Base Lodge', icon: I.lodge, t: poi('J. R. Simplot Lodge'), h: 25, p: -22, r: 900 },
-  ];
-  const go = (v: (typeof VIEWS)[number], d = 1.8) => { eng.stopFollow(); $('aFollow').classList.remove('on'); eng.flyTo(v.t, v.h, v.p, v.r, d); };
-  for (const v of VIEWS) { const b = document.createElement('button'); b.className = 'vbtn'; b.innerHTML = v.icon + v.name; b.onclick = () => { go(v); closeSheets(); }; $('viewList').appendChild(b); }
-  go(VIEWS[0], 0);
+  // legend
+  $('legend').innerHTML = '<div class="lh">Slope</div>' + [...slopeMeta.classes].reverse().map((c: any) => '<div class="lg"><i style="background:rgb(' + c.rgba.slice(0, 3).join(',') + ')"></i>' + esc(c.label.replace(' ', '')) + '</div>').join('');
 
-  // ------------------------------------------------ sheets
-  const closeSheets = () => { document.querySelectorAll('.sheet').forEach((s) => s.classList.remove('open')); document.querySelectorAll('.tool').forEach((t) => t.classList.remove('on')); };
-  document.querySelectorAll<HTMLButtonElement>('.tool').forEach((b) => b.addEventListener('click', () => {
-    const s = $('panel-' + b.dataset.panel); const open = s.classList.contains('open'); closeSheets();
-    if (!open) { s.classList.add('open'); b.classList.add('on'); if (b.dataset.panel === 'history') renderHistory(); }
-  }));
-  document.querySelectorAll('.sheet .x').forEach((x) => x.addEventListener('click', closeSheets));
-
-  // ------------------------------------------------ labels (collision-tested, minimal)
-  const labelsEl = $('labels');
-  interface Lbl { el: HTMLDivElement; pos: THREE.Vector3; w: number; h: number; prio: number; kind: 'landmark' | 'trail' | 'lift'; key: string }
-  const mk = (html: string, pos: THREE.Vector3, prio: number, kind: Lbl['kind'], key: string): Lbl => {
-    const el = document.createElement('div'); el.className = 'lbl' + (kind !== 'landmark' ? ' trail' : ''); el.innerHTML = html; labelsEl.appendChild(el);
-    return { el, pos, w: 0, h: 0, prio, kind, key };
+  // ---------------------------------------------------------------- compass / badge / pitch
+  const syncChrome = () => {
+    const b = map.getBearing(), c = map.getCenter();
+    ($('tCompass').querySelector('.ic') as HTMLElement).style.transform = 'rotate(' + -b + 'deg)';
+    const e = dem.elevation(c.lat, c.lng);
+    $('bElev').textContent = e !== undefined ? n0(e * M2FT) + ' ft' : (map.getZoom().toFixed(1) + 'z');
+    const hd = ((b % 360) + 360) % 360; $('bHdg').textContent = compass8(hd) + ' ' + Math.round(hd) + '°';
+    $('tPitch').textContent = map.getPitch() > 8 ? '2D' : '3D';
   };
-  const pf = (n: string) => pois.features.find((x: any) => x.properties.name === n)?.properties;
-  const landmarks: Lbl[] = [
-    mk(I.peak + 'Deer Point <small>' + (pf('Deer Point')?.elev_ft ?? '').toLocaleString() + ' ft</small>', poi('Deer Point').add(new THREE.Vector3(0, 8, 0)), 10, 'landmark', 'dp'),
-    mk(I.peak + 'Shafer Butte <small>' + (pf('Shafer Butte')?.elev_ft ?? '').toLocaleString() + ' ft</small>', poi('Shafer Butte').add(new THREE.Vector3(0, 8, 0)), 9, 'landmark', 'sb'),
-    mk(I.lodge + 'Simplot Lodge', poi('J. R. Simplot Lodge').add(new THREE.Vector3(0, 6, 0)), 8, 'landmark', 'sl'),
-    mk(I.lodge + 'Pioneer Lodge', poi('Pioneer Lodge').add(new THREE.Vector3(0, 6, 0)), 7, 'landmark', 'pl'),
-    mk(I.lift + 'Superior', lift('Superior').top.clone().add(new THREE.Vector3(0, 10, 0)), 6, 'landmark', 'su'),
-    mk(I.lift + 'Pine Creek', lift('Pine Creek').mid.clone().add(new THREE.Vector3(0, 10, 0)), 5, 'landmark', 'pc'),
+  map.on('move', syncChrome);
+  $('tCompass').onclick = () => map.easeTo({ bearing: 0, duration: 700 });
+  $('tPitch').onclick = () => map.easeTo({ pitch: map.getPitch() > 8 ? 0 : 62, duration: 800 });
+
+  // ---------------------------------------------------------------- camera presets
+  const poiLL = (name: string): [number, number] => pois.features.find((x: any) => x.properties.name === name).geometry.coordinates;
+  const liftF = (prefix: string) => liftLines.find((l: any) => String(l.properties.name).startsWith(prefix));
+  const liftView = (prefix: string, zoom = 14.9) => { const f = liftF(prefix); const c = f.geometry.coordinates; const a = c[0], z = c[c.length - 1];
+    const [lo, hi] = (a[2] ?? 0) < (z[2] ?? 0) ? [a, z] : [z, a]; return { center: lineMid(c), zoom, bearing: brg(lo[1], lo[0], hi[1], hi[0]), pitch: 66 }; };
+  const VIEWS: { name: string; icon: string; go: () => void }[] = [
+    { name: 'Full Mountain', icon: I.mountain, go: () => map.flyTo({ center: frontC, offset: mobile() ? [48, 30] : [0, 20], zoom: mobile() ? 12.95 : 13.85, pitch: 63, bearing: VIEW_BEARING, duration: 2200 }) },
+    { name: 'Deer Point', icon: I.peak, go: () => map.flyTo({ center: poiLL('Deer Point'), zoom: 15.4, pitch: 68, bearing: VIEW_BEARING, duration: 2400 }) },
+    { name: 'Superior', icon: I.lift, go: () => map.flyTo({ ...liftView('Superior'), duration: 2400 }) },
+    { name: 'Pine Creek', icon: I.lift, go: () => map.flyTo({ ...liftView('Pine Creek', 14.6), duration: 2400 }) },
+    { name: 'Morning Star', icon: I.lift, go: () => map.flyTo({ ...liftView('Morning Star'), duration: 2400 }) },
+    { name: 'Showcase', icon: I.lift, go: () => map.flyTo({ ...liftView('Showcase', 15.5), duration: 2400 }) },
+    { name: 'Base Lodge', icon: I.lodge, go: () => map.flyTo({ center: poiLL('J. R. Simplot Lodge'), zoom: 16.2, pitch: 64, bearing: (VIEW_BEARING + 180) % 360, duration: 2400 }) },
   ];
-  const dyn = new Map<string, Lbl>();
-  const trailLbl = (tr: TrailRec) => { const k = 't:' + tr.props.name; let l = dyn.get(k); if (!l) { l = mk(diffIcon(tr.group) + esc(tr.props.name), tr.mid, 1, 'trail', k); dyn.set(k, l); } l.pos = tr.mid; return l; };
-  const liftLbl = (lf: LiftRec) => { const k = 'l:' + lf.props.name; let l = dyn.get(k); if (!l) { l = mk(I.lift + esc(lf.props.name), lf.mid, 2, 'lift', k); dyn.set(k, l); } l.pos = lf.mid; return l; };
-  let selected: { kind: 'trail' | 'lift'; rec: TrailRec | LiftRec } | null = null;
-  let frameN = 0;
-  eng.onFrame = () => {
-    if (++frameN % 2) return;
-    const cand: Lbl[] = [];
-    if (selected) cand.push(selected.kind === 'trail' ? trailLbl(selected.rec as TrailRec) : liftLbl(selected.rec as LiftRec));
-    const dist = eng.camDistance(eng.controls.target);
-    cand.push(...landmarks);
-    if (dist < 2200) {
-      const vis = eng.groupVisibility;
-      const near = eng.trails.filter((t) => t.props.name && vis[t.group] && (t.props.length_m ?? 0) > 150).map((t) => ({ t, d: eng.camDistance(t.mid) })).filter((x) => x.d < 2000).sort((a, b) => a.d - b.d);
-      const seen = new Set<string>(); let n = 0;
-      for (const x of near) { if (seen.has(x.t.props.name)) continue; seen.add(x.t.props.name); cand.push(trailLbl(x.t)); if (++n >= 7) break; }
-      eng.lifts.filter((l) => l.cum.length && eng.camDistance(l.mid) < 1800).slice(0, 3).forEach((l) => cand.push(liftLbl(l)));
-    }
-    const placed: { x: number; y: number; w: number; h: number }[] = [];
-    const shown = new Set<Lbl>();
-    const W = innerWidth, H = innerHeight;
-    for (const l of cand) {
-      if (shown.has(l)) continue;
-      const p = eng.project(l.pos); if (!p.visible) continue;
-      if (!l.w) { l.w = l.el.offsetWidth || 100; l.h = l.el.offsetHeight || 24; }
-      const r = { x: p.x - l.w / 2, y: p.y - l.h - 9, w: l.w, h: l.h };
-      if (r.x < 6 || r.x + r.w > W - 6 || r.y < 70 || r.y + r.h > H - 90) continue;
-      if (placed.some((q) => r.x < q.x + q.w + 6 && r.x + r.w + 6 > q.x && r.y < q.y + q.h + 4 && r.y + r.h + 4 > q.y)) continue;
-      placed.push(r); shown.add(l);
-      l.el.style.transform = 'translate(' + r.x.toFixed(1) + 'px,' + r.y.toFixed(1) + 'px)';
-      l.el.classList.toggle('sel', !!selected && cand[0] === l);
-    }
-    for (const l of [...landmarks, ...dyn.values()]) l.el.classList.toggle('show', shown.has(l));
-  };
+  const views = $('views');
+  for (const v of VIEWS) { const b = document.createElement('button'); b.className = 'vbtn'; b.innerHTML = v.icon + esc(v.name); b.onclick = () => { stopFollow(); v.go(); toggleViews(false); }; $('viewList').appendChild(b); }
+  const toggleViews = (on?: boolean) => { const o = on ?? views.classList.contains('hidden'); views.classList.toggle('hidden', !o); $('brand').classList.toggle('on', o); if (o) closeSheets(); };
+  $('brand').onclick = () => toggleViews();
 
-  // ------------------------------------------------ style switcher
-  let gview: GoogleView | null = null;
-  const setSeg = (s: string) => document.querySelectorAll<HTMLButtonElement>('#styleSeg button').forEach((b) => b.classList.toggle('on', b.dataset.style === s));
-  async function setStyle(s: string) {
-    if (s === 'google') {
-      const key = localStorage.getItem(KEY);
-      if (!key) { closeSheets(); $('panel-settings').classList.add('open'); toast('Add a Google Maps API key to open Earth 3D'); return; }
-      setSeg('google'); toast('Loading Google Earth 3D', 2000);
-      try {
-        const { createGoogleView } = await import('./google');
-        $('gstage').classList.remove('hidden'); $('stage').classList.add('hidden'); labelsEl.classList.add('hidden'); eng.pauseRendering(true);
-        gview = await createGoogleView($('gstage'), key, trails, [(dem.b.north + dem.b.south) / 2, (dem.b.east + dem.b.west) / 2]);
-      } catch (e) { console.error(e); toast('Google 3D tiles failed. Check the key has Map Tiles API enabled.', 5000); setStyle('winter'); }
-      return;
-    }
-    if (gview) { gview.destroy(); gview = null; }
-    $('gstage').classList.add('hidden'); $('stage').classList.remove('hidden'); labelsEl.classList.remove('hidden'); eng.pauseRendering(false);
-    setSeg(s);
-    if (s === 'satellite') { toast('Draping satellite imagery', 1800); const t = await eng.loadSatellite(); eng.setStyle('satellite', t); }
-    else eng.setStyle('winter');
-  }
-  document.querySelectorAll<HTMLButtonElement>('#styleSeg button').forEach((b) => (b.onclick = () => setStyle(b.dataset.style!)));
-
-  // ------------------------------------------------ slope + layers
-  const legend = $('legend');
-  const bands = [['<15°', '#22c55e'], ['15–25°', '#3b82f6'], ['25–30°', '#facc15'], ['30–35°', '#f97316'], ['35–45°', '#ef4444'], ['>45°', '#c026d3']];
-  let iso: number | null = null;
-  bands.forEach(([t, c], i) => {
-    const b = document.createElement('button'); b.className = 'lg'; b.innerHTML = '<i style="background:' + c + '"></i>' + t;
-    b.onclick = () => { iso = iso === i ? null : i; eng.setIsolate(iso); legend.querySelectorAll('.lg').forEach((x, k) => x.classList.toggle('on', k === iso)); legend.classList.toggle('iso', iso !== null); };
-    legend.appendChild(b);
-  });
-  let slopeOn = false;
-  const setSlope = (on: boolean) => { slopeOn = on; eng.setSlope(on); legend.classList.toggle('hidden', !on); $('aSlope').classList.toggle('on', on); $<HTMLInputElement>('lSlope').checked = on; };
-  $('aSlope').onclick = () => setSlope(!slopeOn);
-  $<HTMLInputElement>('lSlope').onchange = (e) => setSlope((e.target as HTMLInputElement).checked);
-  const op = $<HTMLInputElement>('lSlopeOp'); op.oninput = () => { eng.setSlopeOpacity(+op.value); $('lSlopeOpOut').textContent = Math.round(+op.value * 100) + '%'; };
-  $<HTMLInputElement>('lContour').onchange = (e) => eng.setContours((e.target as HTMLInputElement).checked);
-  $<HTMLInputElement>('lLifts').onchange = (e) => eng.setLiftsVisible((e.target as HTMLInputElement).checked);
-  const ex = $<HTMLInputElement>('lExag'); let exT = 0;
-  ex.oninput = () => { $('lExagOut').textContent = (+ex.value).toFixed(2) + '×'; clearTimeout(exT); exT = window.setTimeout(() => { eng.setExaggeration(+ex.value); landmarks.forEach((l) => (l.pos.y = eng.local(...eng.toLatLon(l.pos)).y + 8)); refreshTrack(); }, 200); };
-  document.querySelectorAll<HTMLButtonElement>('#lightSeg button').forEach((b) => (b.onclick = () => {
-    eng.setLight(b.dataset.light as Light); document.querySelectorAll('#lightSeg button').forEach((x) => x.classList.toggle('on', x === b));
+  // ---------------------------------------------------------------- sheets
+  const closeSheets = () => { document.querySelectorAll('.sheet').forEach((s) => s.classList.remove('open')); document.querySelectorAll('.sbtn[data-panel]').forEach((b) => b.classList.remove('on')); };
+  document.querySelectorAll<HTMLButtonElement>('.sbtn[data-panel]').forEach((b) => (b.onclick = () => {
+    const s = $('panel-' + b.dataset.panel); const open = !s.classList.contains('open'); closeSheets(); toggleViews(false); hideCard();
+    if (open) { s.classList.add('open'); b.classList.add('on'); if (b.dataset.panel === 'history') renderHistory(); }
   }));
-  const counts = new Map<Group, number>(); eng.trails.forEach((t) => counts.set(t.group, (counts.get(t.group) || 0) + 1));
-  for (const g of Object.keys(GROUP_STYLE) as Group[]) {
-    if (!counts.get(g)) continue;
-    const c = document.createElement('button'); c.className = 'chip' + (eng.groupVisibility[g] ? ' on' : ''); c.innerHTML = diffIcon(g) + GROUP_STYLE[g].label;
-    c.onclick = () => { const on = !c.classList.contains('on'); c.classList.toggle('on', on); eng.setGroupVisible(g, on); };
+  document.querySelectorAll<HTMLButtonElement>('.sheet .x').forEach((b) => (b.onclick = closeSheets));
+
+  // ---------------------------------------------------------------- layers
+  const visible = new Set<Group>(GROUPS.map((g) => g.id));
+  const TRAIL_LAYERS = ['trail-area', 'trail-area-edge', 'trail-casing', 'trail-line', 'trail-dash', 'trail-hit', 'trail-label', 'nordic-label'];
+  const baseFilters: Record<string, any> = {};
+  const applyGroups = () => {
+    for (const id of TRAIL_LAYERS) { if (!(id in baseFilters)) baseFilters[id] = map.getFilter(id);
+      map.setFilter(id, ['all', baseFilters[id] ?? true, ['in', ['get', 'group'], ['literal', [...visible]]]] as any); }
+  };
+  for (const g of GROUPS) {
+    const c = document.createElement('button'); c.className = 'chip'; c.innerHTML = diffIcon(g.id === 'freeride' ? 'park' : g.id === 'nordic' ? 'nordic' : g.id) + esc(g.label);
+    c.onclick = () => { if (visible.has(g.id)) visible.delete(g.id); else visible.add(g.id); c.classList.toggle('off', !visible.has(g.id)); applyGroups(); };
     $('groupChips').appendChild(c);
   }
+  const vis = (ids: string[], on: boolean) => ids.forEach((id) => map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'));
+  $<HTMLInputElement>('lLifts').onchange = (e) => vis(['lift-casing', 'lift-line', 'lift-tower', 'lift-hit', 'lift-label'], (e.target as HTMLInputElement).checked);
+  $<HTMLInputElement>('lLabels').onchange = (e) => vis(['trail-label', 'nordic-label', 'lift-label', 'poi-minor', 'poi-major'], (e.target as HTMLInputElement).checked);
+  $<HTMLInputElement>('lHill').onchange = (e) => vis(['hillshade'], (e.target as HTMLInputElement).checked);
+  $<HTMLInputElement>('lExag').oninput = (e) => { const v = +(e.target as HTMLInputElement).value; map.setTerrain({ source: 'dem', exaggeration: v }); $('lExagOut').textContent = v.toFixed(2) + '×'; };
+  $<HTMLInputElement>('lSlopeOp').oninput = (e) => { const v = +(e.target as HTMLInputElement).value; map.setPaintProperty('slope', 'raster-opacity', v); $('lSlopeOpOut').textContent = Math.round(v * 100) + '%'; };
+  let slopeOn = false;
+  const setSlope = (on: boolean) => { slopeOn = on; vis(['slope'], on); $('aSlope').classList.toggle('on', on); $<HTMLInputElement>('lSlope').checked = on; $('legend').classList.toggle('on', on); };
+  $<HTMLInputElement>('lSlope').onchange = (e) => setSlope((e.target as HTMLInputElement).checked);
+  $('aSlope').onclick = () => setSlope(!slopeOn);
+  document.querySelectorAll<HTMLButtonElement>('#baseSeg button').forEach((b) => (b.onclick = () => {
+    if (b.dataset.base === 'earth') { openEarth(); return; }
+    document.querySelectorAll('#baseSeg button').forEach((x) => x.classList.toggle('on', x === b));
+    vis(['sat'], b.dataset.base === 'sat'); vis(['topo'], b.dataset.base === 'topo');
+  }));
 
-  // ------------------------------------------------ picking + card
-  const card = $('card');
-  const closeCard = () => { card.classList.add('hidden'); selected = null; eng.setHighlight(null); };
-  const kv = (k: string, v: any, u = '') => (v === undefined || v === null || v === '' ? '' : '<div><span>' + k + '</span><b>' + v + '<small>' + u + '</small></b></div>');
-  const showCard = (html: string) => { card.innerHTML = '<button class="x" aria-label="Close">' + I.close + '</button>' + html; card.classList.remove('hidden'); card.querySelector('.x')!.addEventListener('click', closeCard); };
-  function pick(x: number, y: number) {
-    let best: { d: number; kind: 'trail' | 'lift'; rec: any } | null = null;
-    const vis = eng.groupVisibility;
-    for (const t of eng.trails) { if (!vis[t.group]) continue; for (let i = 0; i < t.pts.length; i += 2) { const p = eng.project(t.pts[i]); if (!p.visible) continue; const d = Math.hypot(p.x - x, p.y - y); if (d < 18 && (!best || d < best.d)) best = { d, kind: 'trail', rec: t }; } }
-    for (const l of eng.lifts) for (let i = 0; i < l.path.length; i++) { const p = eng.project(l.path[i]); if (!p.visible) continue; const d = Math.hypot(p.x - x, p.y - y); if (d < 18 && (!best || d < best.d - 2)) best = { d, kind: 'lift', rec: l }; }
-    if (best) {
-      selected = { kind: best.kind, rec: best.rec }; const p = best.rec.props;
-      if (best.kind === 'trail') {
-        eng.setHighlight(best.rec.pts);
-        showCard('<div class="card-h">' + diffIcon(best.rec.group) + '<div><h4>' + esc(p.name || 'Unnamed run') + '</h4><div class="sub">' + GROUP_STYLE[best.rec.group as Group].label + (p.grooming ? ' · ' + esc(p.grooming) : '') + '</div></div></div>' +
-          '<div class="kv">' + kv('Length', p.length_mi, ' mi') + kv('Vertical', p.vertical_ft?.toLocaleString(), ' ft') + kv('Avg slope', p.avg_slope_deg, '°') + kv('Max slope', p.max_slope_deg, '°') + '</div>');
-      } else {
-        eng.setHighlight(best.rec.path);
-        showCard('<div class="card-h">' + I.lift + '<div><h4>' + esc(p.name) + '</h4><div class="sub">' + esc(String(p.type).replace('_', ' ')) + (p.occupancy ? ' · ' + p.occupancy + ' seat' : '') + '</div></div></div>' +
-          '<div class="kv">' + kv('Length', p.length_mi, ' mi') + kv('Rise', p.vertical_ft?.toLocaleString(), ' ft') + kv('Top', p.top_elev_ft?.toLocaleString(), ' ft') + kv('Pitch', p.avg_slope_deg, '°') + '</div>');
-      }
-      return;
-    }
-    const hit = eng.pickTerrain((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
-    if (!hit) return closeCard();
-    const [lat, lon] = eng.toLatLon(hit); const e = dem.elevation(lat, lon), s = dem.slopeAt(lat, lon);
-    if (e === undefined || s === undefined) return closeCard();
-    selected = null; eng.setHighlight(null);
-    const band = s < 15 ? 0 : s < 25 ? 1 : s < 30 ? 2 : s < 35 ? 3 : s < 45 ? 4 : 5;
-    showCard('<div class="card-h">' + I.pin + '<div><h4>Terrain</h4><div class="sub"><span style="color:' + bands[band][1] + '">●</span> ' + bands[band][0] + ' slope band</div></div></div>' +
-      '<div class="kv">' + kv('Elevation', Math.round(e * M2FT).toLocaleString(), ' ft') + kv('Slope', s.toFixed(1), '°') + kv('Lat', lat.toFixed(4)) + kv('Lon', lon.toFixed(4)) + '</div>');
-  }
-  const cv = eng.renderer.domElement; let down: { x: number; y: number; t: number } | null = null;
-  cv.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; if (eng.follow) stopFollow(); });
-  cv.addEventListener('pointerup', (e) => { if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6 && performance.now() - down.t < 450) { closeSheets(); pick(e.clientX, e.clientY); } down = null; });
+  // ---------------------------------------------------------------- tap to inspect
+  const probe = new maplibregl.Marker({ element: Object.assign(document.createElement('div'), { className: 'probe' }) });
+  const hideCard = () => { $('card').classList.add('hidden'); map.setFilter('trail-sel-glow', ['==', ['get', 'name'], '__none__']); map.setFilter('lift-sel-glow', ['==', ['get', 'name'], '__none__']); probe.remove(); };
+  const stat = (k: string, v: string, u = '') => '<div><span>' + k + '</span><b>' + v + (u ? '<small>' + u + '</small>' : '') + '</b></div>';
+  const showCard = (badge: string, title: string, sub: string, stats: string) => {
+    const c = $('card'); c.innerHTML = '<div class="card-h"><div class="dbadge">' + badge + '</div><div><h3>' + esc(title) + '</h3><p>' + esc(sub) + '</p></div><button class="x" aria-label="Close">' + I.close + '</button></div><div class="cstats">' + stats + '</div>';
+    c.classList.remove('hidden'); (c.querySelector('.x') as HTMLButtonElement).onclick = hideCard;
+  };
+  const aspectOfLines = (lines: number[][][]) => { let x = 0, y = 0; for (const l of lines) for (const c of l) { const a = dem.aspectAt(c[1], c[0]); if (a) { const m = Math.hypot(a.gx, a.gy) || 1; x += a.gx / m; y += a.gy / m; } }
+    return x || y ? ((Math.atan2(x, y) * 180) / Math.PI + 360) % 360 : NaN; };
+  const inspectTrail = (f: any) => {
+    const p = f.properties; const name = p.name;
+    const segs = name ? trails.features.filter((t: any) => t.properties.name === name && t.properties.group === p.group) : [trails.features[f.id]];
+    const lines = segs.map((s: any) => (s.geometry.type === 'Polygon' ? s.geometry.coordinates[0] : s.geometry.coordinates));
+    const len = segs.reduce((a: number, s: any) => a + (s.properties.length_m || 0), 0);
+    const top = Math.max(...segs.map((s: any) => s.properties.top_elev_ft || 0)), bot = Math.min(...segs.map((s: any) => s.properties.bottom_elev_ft || 99999));
+    const avg = segs.reduce((a: number, s: any) => a + (s.properties.avg_slope_deg || 0) * (s.properties.length_m || 0), 0) / (len || 1);
+    const mx = Math.max(...segs.map((s: any) => s.properties.max_slope_deg || 0));
+    const asp = aspectOfLines(lines); const g = groupInfo(p.group);
+    map.setFilter('trail-sel-glow', name ? ['==', ['get', 'name'], name] : ['==', ['id'], f.id]);
+    map.setFilter('lift-sel-glow', ['==', ['get', 'name'], '__none__']); probe.remove();
+    const type = p.type === 'downhill' ? (p.grooming ? 'Groomed' : 'Ungroomed') : p.type === 'nordic' ? 'Nordic ' + (p.grooming || '') : p.type;
+    showCard(diffIcon(p.group === 'freeride' ? 'park' : p.group), name || 'Unnamed run', g.label + ' · ' + g.long + ' · ' + type,
+      stat('Length', (len / 1609.344).toFixed(2), 'mi') + stat('Vertical', n0(Math.max(0, top - bot)), 'ft') + stat('Aspect', isNaN(asp) ? '–' : compass8(asp) + ' ' + Math.round(asp) + '°') +
+      stat('Avg slope', avg.toFixed(0) + '°') + stat('Max slope', mx.toFixed(0) + '°') + stat('Elevation', n0(top) + '–' + n0(bot), 'ft'));
+  };
+  const inspectLift = (f: any) => {
+    const p = f.properties; const full = liftLines.find((l: any) => l.properties.name === p.name) ?? f; const q = full.properties;
+    map.setFilter('lift-sel-glow', ['==', ['get', 'name'], p.name]); map.setFilter('trail-sel-glow', ['==', ['get', 'name'], '__none__']); probe.remove();
+    const kind = q.type === 'magic_carpet' ? 'Surface lift' : (q.occupancy ? q.occupancy + '-seat chair' : 'Chairlift');
+    showCard(I.lift, q.name, kind + (q.duration_min ? ' · ' + q.duration_min + ' min ride' : ''),
+      stat('Length', (+q.length_mi || q.length_m / 1609.344).toFixed(2), 'mi') + stat('Vertical', n0(q.vertical_ft || 0), 'ft') + stat('Avg grade', (q.avg_slope_deg ?? 0).toFixed(0) + '°') +
+      stat('Top', n0(q.top_elev_ft || 0), 'ft') + stat('Base', n0(q.bottom_elev_ft || 0), 'ft') + stat('Seats', q.occupancy ? String(q.occupancy) : '–'));
+  };
+  const inspectTerrain = (ll: maplibregl.LngLat) => {
+    const e = dem.elevation(ll.lat, ll.lng), s = dem.slopeAt(ll.lat, ll.lng), a = dem.aspectAt(ll.lat, ll.lng);
+    map.setFilter('trail-sel-glow', ['==', ['get', 'name'], '__none__']); map.setFilter('lift-sel-glow', ['==', ['get', 'name'], '__none__']);
+    if (e === undefined) { hideCard(); return; }
+    probe.setLngLat(ll).addTo(map);
+    const cls = slopeMeta.classes.find((c: any) => (s ?? 0) >= c.min && (s ?? 0) < c.max);
+    showCard('<span class="dif" style="display:block;width:16px;height:16px;border-radius:5px;background:rgb(' + (cls?.rgba.slice(0, 3).join(',') ?? '255,255,255') + ')"></span>', 'Terrain', (cls?.name ?? '') + ' · ' + ll.lat.toFixed(5) + ', ' + ll.lng.toFixed(5),
+      stat('Elevation', n0(e * M2FT), 'ft') + stat('Slope', (s ?? 0).toFixed(0) + '°') + stat('Aspect', a ? compass8(a.aspect) + ' ' + Math.round(a.aspect) + '°' : '–'));
+  };
+  map.on('click', (e) => {
+    toggleViews(false); closeSheets();
+    const bx: [maplibregl.PointLike, maplibregl.PointLike] = [[e.point.x - 12, e.point.y - 12], [e.point.x + 12, e.point.y + 12]];
+    const lf = map.getLayer('lift-hit') && map.getLayoutProperty('lift-hit', 'visibility') !== 'none' ? map.queryRenderedFeatures(bx, { layers: ['lift-hit'] }) : [];
+    if (lf.length) return inspectLift(lf[0]);
+    const tf = map.queryRenderedFeatures(bx, { layers: ['trail-hit'] });
+    if (tf.length) { const best = tf.find((f) => f.properties.name) ?? tf[0]; return inspectTrail({ ...best, id: best.id, properties: best.properties }); }
+    inspectTerrain(e.lngLat);
+  });
+  map.on('mousemove', (e) => { const f = map.queryRenderedFeatures([[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]], { layers: ['trail-hit', 'lift-hit'] }); map.getCanvas().style.cursor = f.length ? 'pointer' : ''; });
 
-  // ------------------------------------------------ live: GPS / record / simulate
-  const dock = $('dock');
+  // ---------------------------------------------------------------- GPS / record / simulate
+  const puckEl = document.createElement('div'); puckEl.className = 'puck'; puckEl.innerHTML = '<div class="cone"></div><div class="pulse"></div><div class="dot"></div>';
+  const puck = new maplibregl.Marker({ element: puckEl, rotationAlignment: 'map', pitchAlignment: 'map' });
+  let puckOn = false;
   const rec = new Recorder();
-  let live: { lat: number; lon: number; mph: number }[] = [];
-  let sessionMax = 0, ema = 0;
-  let sim: Simulator | null = null; let simLabel = '';
-  const T = { speed: $('tSpeed'), max: $('tMax'), elev: $('tElev'), slope: $('tSlope'), vert: $('tVert'), dist: $('tDist'), time: $('tTime') };
-  const refreshTrack = () => eng.setTrack(live);
-  const isLive = () => gps.active || !!sim?.running || rec.state !== 'idle';
-  function syncDock() {
-    dock.classList.toggle('live', isLive());
-    $('aFollow').classList.toggle('hidden', !eng.hasSkier); $('aFollow').classList.toggle('on', eng.follow);
-    $('aSave').classList.toggle('hidden', rec.state === 'idle');
-    $('aGps').classList.toggle('on', gps.active);
+  let follow = false, sim: Simulator | null = null, lastFix: Fix | null = null, camBearing = map.getBearing(), lastMph = 0;
+  const trackFeats: any[] = []; let trackDirty = false;
+  const flushTrack = () => { if (!trackDirty) return; trackDirty = false; (map.getSource('track') as maplibregl.GeoJSONSource)?.setData({ type: 'FeatureCollection', features: trackFeats } as any); };
+  const clearTrack = () => { trackFeats.length = 0; trackDirty = true; flushTrack(); };
+  const pushSeg = (a: TrackPoint, b: TrackPoint) => { trackFeats.push({ type: 'Feature', properties: { mph: (a[4] + b[4]) / 2 }, geometry: { type: 'LineString', coordinates: [[a[2], a[1]], [b[2], b[1]]] } }); trackDirty = true; };
+  setInterval(flushTrack, 250);
+
+  const stopFollow = () => { follow = false; $('aFollow').classList.remove('on'); };
+  map.on('dragstart', (e: any) => { if (e.originalEvent && follow) { stopFollow(); toast('Follow paused. Tap Follow to re-center.'); } });
+
+  const sel = $<HTMLSelectElement>('simRoute');
+  routes.forEach((r, i) => { const o = document.createElement('option'); o.value = String(i); o.textContent = r.label + ' · ' + n0(r.vertical_ft) + ' ft'; sel.appendChild(o); });
+  sel.value = '1';
+
+  const syncDock = () => {
+    const gps = gpsCtl.active, simOn = !!sim?.running;
+    $('dock').classList.toggle('active', gps || simOn || rec.state !== 'idle');
+    $('aGps').classList.toggle('on', gps);
+    $('aFollow').classList.toggle('hidden', !(gps || simOn)); $('aFollow').classList.toggle('on', follow);
     const r = $('aRecord'); r.classList.toggle('on', rec.state === 'recording');
     setAct('aRecord', rec.state === 'recording' ? I.pause : I.record, rec.state === 'recording' ? 'Pause' : rec.state === 'paused' ? 'Resume' : 'Record');
-    setAct('aSim', sim?.running ? I.stop : I.play, sim?.running ? 'Stop' : 'Simulate'); $('aSim').classList.toggle('on', !!sim?.running);
-  }
-  function stats() {
-    const a = rec.state !== 'idle'; const s = rec.stats();
-    T.max.textContent = (a ? s.maxMph : sessionMax).toFixed(0); T.vert.textContent = a ? s.verticalFt.toLocaleString() : '0';
-    T.dist.textContent = a ? s.distanceMi.toFixed(2) : '0.00'; T.time.textContent = a ? fmtTime(s.durationS) : '0:00';
-  }
-  function onFix(f: Fix) {
-    const raw = (f.speedMps ?? 0) * MPS2MPH; ema = f.sim ? raw : ema * 0.4 + raw * 0.6; const mph = ema < 0.8 ? 0 : ema;
-    eng.setSkier(f.lat, f.lon, f.heading ?? 0, f.sim ? 200 : 900);
-    gview?.setSkier(f.lat, f.lon);
-    const eM = dem.elevation(f.lat, f.lon); const ft = eM !== undefined ? eM * M2FT : (f.altM ?? 0) * M2FT; const sl = dem.slopeAt(f.lat, f.lon);
-    sessionMax = Math.max(sessionMax, mph);
-    if (rec.add(f, ft, mph)) { live.push({ lat: f.lat, lon: f.lon, mph }); refreshTrack(); }
-    T.speed.textContent = mph.toFixed(mph < 10 ? 1 : 0); T.speed.style.color = mph < 1 ? '#fff' : SPEED_COLORS[speedIdx(mph)].color;
-    T.elev.textContent = ft ? Math.round(ft).toLocaleString() : '–'; T.slope.textContent = sl !== undefined ? sl.toFixed(0) + '°' : '–';
-    stats(); syncDock();
-  }
-  setInterval(stats, 1000);
-  let firstFix = true;
-  const gps = new Gps((f) => { if (sim?.running) return; onFix(f); if (firstFix) { firstFix = false; if (dem.inside(f.lat, f.lon)) startFollow(); else toast('Outside Bogus Basin. Live slope works on the mountain.'); } }, (m) => { toast(m, 5000); syncDock(); });
-  function startFollow() { if (!eng.hasSkier) return; eng.startFollow(); syncDock(); }
-  function stopFollow() { eng.stopFollow(); syncDock(); }
-  $('aFollow').onclick = () => (eng.follow ? stopFollow() : startFollow());
-  $('aGps').onclick = () => { if (gps.active) { gps.stop(); if (!sim?.running) eng.hideSkier(); } else { gps.start(); firstFix = true; toast('Finding you'); } syncDock(); };
+    $('aSave').classList.toggle('hidden', rec.state === 'idle' || rec.points.length < 2 || simOn);
+    $('aSim').classList.toggle('on', simOn); setAct('aSim', simOn ? I.stop : I.play, simOn ? 'Stop' : 'Simulate');
+  };
+  const hud = () => {
+    const s = rec.stats();
+    $('tSpeed').textContent = String(Math.round(lastMph)); $('tMax').textContent = String(Math.round(Math.max(s.maxMph, 0)));
+    $('tVert').textContent = n0(s.verticalFt); $('tDist').textContent = s.distanceMi.toFixed(2); $('tTime').textContent = fmtTime(rec.elapsedS());
+    if (lastFix) { const e = dem.elevation(lastFix.lat, lastFix.lon) ?? (lastFix.altM ?? NaN); $('tElev').textContent = isNaN(e) ? '–' : n0(e * M2FT); const sl = dem.slopeAt(lastFix.lat, lastFix.lon); $('tSlope').textContent = sl === undefined ? '–' : sl.toFixed(0) + '°'; }
+  };
+  setInterval(() => { if (rec.state === 'recording') hud(); }, 1000);
+
+  const onFix = (f: Fix) => {
+    lastFix = f;
+    const eleM = dem.elevation(f.lat, f.lon) ?? f.altM ?? 0;
+    lastMph = Math.max(0, (f.speedMps ?? 0) * MPS2MPH);
+    puck.setLngLat([f.lon, f.lat]); if (!puckOn) { puck.addTo(map); puckOn = true; }
+    if (f.heading != null && !isNaN(f.heading)) puck.setRotation(f.heading);
+    const before = rec.points.length;
+    if (rec.add(f, eleM * M2FT, lastMph) && before > 0) pushSeg(rec.points[before - 1], rec.points[before]);
+    if (follow) {
+      if (f.heading != null && !isNaN(f.heading) && lastMph > 2) camBearing += angDiff(camBearing, f.heading) * (f.sim ? 0.18 : 0.35);
+      map.easeTo({ center: [f.lon, f.lat], bearing: camBearing, pitch: 64, zoom: 16.2, duration: f.sim ? 230 : 900, easing: (t) => t, padding: { top: innerHeight * 0.28, bottom: 0, left: 0, right: 0 } });
+    }
+    hud(); syncDock();
+  };
+  const gpsCtl = new Gps((f) => { if (!sim?.running) onFix(f); }, (m) => { toast(m, 5000); gpsCtl.stop(); syncDock(); });
+  const startFollow = () => { follow = true; camBearing = map.getBearing(); $('aFollow').classList.add('on'); if (lastFix) map.easeTo({ center: [lastFix.lon, lastFix.lat], zoom: 16.4, pitch: 70, duration: 900 }); };
+
   let wake: any = null;
-  const wakeOn = async () => { try { if ($<HTMLInputElement>('sWake').checked && 'wakeLock' in navigator) wake = await (navigator as any).wakeLock.request('screen'); } catch { /* not allowed */ } };
-  const wakeOff = () => { try { wake?.release(); } catch { /* ignore */ } wake = null; };
-  const startRec = (simulated: boolean) => { live = []; refreshTrack(); rec.start(simulated); wakeOn(); };
-  $('aRecord').onclick = () => {
-    if (rec.state === 'idle') { if (!gps.active && !sim?.running) { gps.start(); firstFix = true; } startRec(!!sim?.running); toast('Recording'); }
-    else if (rec.state === 'recording') rec.pause(); else rec.resume();
+  const keepAwake = async (on: boolean) => { try { if (on && $<HTMLInputElement>('sWake').checked && 'wakeLock' in navigator) wake = await (navigator as any).wakeLock.request('screen'); else if (!on && wake) { await wake.release(); wake = null; } } catch { /* ignore */ } };
+
+  $('aGps').onclick = () => {
+    if (gpsCtl.active) { gpsCtl.stop(); stopFollow(); if (rec.state === 'recording') rec.pause(); }
+    else { if (sim?.running) stopSim(); gpsCtl.start(); toast('Finding your location…'); startFollow(); }
     syncDock();
   };
+  $('aFollow').onclick = () => { if (follow) stopFollow(); else startFollow(); syncDock(); };
+  $('aRecord').onclick = () => {
+    if (rec.state === 'idle') { if (!gpsCtl.active && !sim?.running) { gpsCtl.start(); startFollow(); } rec.start(!!sim?.running); clearTrack(); keepAwake(true); toast('Recording. Your track is drawn as you ski.'); }
+    else if (rec.state === 'recording') rec.pause(); else rec.resume();
+    hud(); syncDock();
+  };
   $('aSave').onclick = () => {
-    rec.pause(); const s = rec.stats();
-    if (rec.points.length < 2) { rec.state = 'idle'; wakeOff(); syncDock(); return toast('Nothing recorded yet'); }
-    const d = new Date(rec.startedAt);
-    addSession({ id: rec.startedAt + Math.random().toString(36).slice(2, 6), name: (rec.simulated ? 'Simulated · ' + simLabel : 'Bogus Basin') + ' · ' + d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }),
-      startedAt: rec.startedAt, endedAt: Date.now(), simulated: rec.simulated, stats: s, points: thin(rec.points) });
-    rec.state = 'idle'; wakeOff(); syncDock(); stats();
-    toast('Saved · ' + s.distanceMi + ' mi · ' + s.verticalFt.toLocaleString() + ' ft · ' + s.maxMph + ' mph max', 4000);
+    if (rec.points.length < 2) return;
+    const st = rec.stats(); const d = new Date(rec.startedAt);
+    const name = (rec.simulated ? 'Simulated · ' : '') + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' · ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    addSession({ id: String(rec.startedAt) + Math.random().toString(36).slice(2, 6), name, startedAt: rec.startedAt, endedAt: Date.now(), simulated: rec.simulated, stats: st, points: thin(rec.points) });
+    rec.state = 'idle'; rec.points = []; keepAwake(false); toast('Run saved to history. ' + st.distanceMi.toFixed(2) + ' mi · ' + n0(st.verticalFt) + ' ft vert'); syncDock(); hud();
   };
-  const routeSel = $<HTMLSelectElement>('simRoute');
-  routes.forEach((r, i) => { const o = document.createElement('option'); o.value = String(i); o.textContent = r.label; routeSel.appendChild(o); });
+  const stopSim = () => { sim?.stop(); sim = null; if (rec.state === 'recording') rec.pause(); syncDock(); };
   $('aSim').onclick = () => {
-    if (sim?.running) { sim.stop(); if (rec.state === 'recording') rec.pause(); syncDock(); return; }
-    const r = routes[+routeSel.value || 0]; simLabel = r.label;
-    if (gps.active) gps.stop();
-    eng.hideSkier();
-    sim = new Simulator(r, dem, onFix, () => { if (rec.state === 'recording') rec.pause(); syncDock(); toast('Run complete. Tap Save to keep it.', 5000); }, +$<HTMLSelectElement>('simSpeed').value);
-    startRec(true); sim.start(); syncDock();
-    setTimeout(startFollow, 250);
-    toast(r.label, 3000);
+    if (sim?.running) { stopSim(); return; }
+    if (gpsCtl.active) gpsCtl.stop();
+    hideCard(); closeSheets(); toggleViews(false);
+    const r = routes[+sel.value] ?? routes[0];
+    rec.start(true); clearTrack(); lastMph = 0;
+    sim = new Simulator(r, dem, onFix, () => { if (rec.state === 'recording') rec.pause(); sim = null; syncDock(); hud(); toast('Run complete. Tap Save to keep it.', 5000); }, +$<HTMLSelectElement>('simSpeed').value);
+    const c0 = r.coords[0], c1 = r.coords[Math.min(8, r.coords.length - 1)];
+    camBearing = brg(c0[1], c0[0], c1[1], c1[0]); follow = true;
+    map.flyTo({ center: [c0[0], c0[1]], zoom: 16.2, pitch: 64, bearing: camBearing, duration: 1800, padding: { top: innerHeight * 0.28, bottom: 0, left: 0, right: 0 } });
+    window.setTimeout(() => { sim?.start(); syncDock(); }, 1900);
+    toast(r.label);
+    syncDock();
   };
 
-  // ------------------------------------------------ history
-  const body = $('histBody');
-  function renderHistory() {
-    const ss = loadSessions().slice().reverse();
-    if (!ss.length) { body.innerHTML = '<p class="muted">No runs yet. Record on the hill, or tap Simulate to try a descent from home.</p>'; return; }
-    body.innerHTML = '';
-    for (const s of ss) {
-      const b = document.createElement('button'); b.className = 'sess';
-      b.innerHTML = '<b>' + esc(s.name) + '</b><span>' + s.stats.distanceMi + ' mi · ' + s.stats.verticalFt.toLocaleString() + ' ft · ' + s.stats.maxMph + ' mph · ' + fmtTime(s.stats.durationS) + '</span>';
-      b.onclick = () => showSession(s); body.appendChild(b);
-    }
-  }
-  function chart(s: Session): string {
-    const P = s.points; if (P.length < 2) return '';
-    const W = 300, H = 120, t0 = P[0][0], t1 = P[P.length - 1][0] || t0 + 1;
-    const e0 = Math.min(...P.map((p) => p[3])), e1 = Math.max(...P.map((p) => p[3])) || e0 + 1, vM = Math.max(20, ...P.map((p) => p[4]));
-    const X = (t: number) => ((t - t0) / (t1 - t0 || 1)) * W, YE = (e: number) => H - 8 - ((e - e0) / (e1 - e0 || 1)) * (H - 28), YV = (v: number) => H - 8 - (v / vM) * (H - 28);
-    const area = 'M0 ' + H + ' ' + P.map((p) => 'L' + X(p[0]).toFixed(1) + ' ' + YE(p[3]).toFixed(1)).join(' ') + ' L' + W + ' ' + H + 'Z';
-    let segs = ''; for (let i = 1; i < P.length; i++) segs += '<line x1="' + X(P[i - 1][0]).toFixed(1) + '" y1="' + YV(P[i - 1][4]).toFixed(1) + '" x2="' + X(P[i][0]).toFixed(1) + '" y2="' + YV(P[i][4]).toFixed(1) + '" stroke="' + SPEED_COLORS[speedIdx(P[i][4])].color + '"/>';
-    return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><defs><linearGradient id="eg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,.28)"/><stop offset="1" stop-color="rgba(255,255,255,0)"/></linearGradient></defs>' +
-      '<path d="' + area + '" fill="url(#eg)"/><g stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke">' + segs + '</g>' +
-      '<text x="4" y="12" fill="rgba(255,255,255,.6)" font-size="10">' + Math.round(vM) + ' mph</text><text x="' + (W - 4) + '" y="12" fill="rgba(255,255,255,.6)" font-size="10" text-anchor="end">' + e1.toLocaleString() + ' ft</text></svg>';
-  }
-  function showSession(s: Session) {
-    const st = s.stats;
-    body.innerHTML = '<button class="back" id="hBack">' + I.back + 'All runs</button><h4 style="margin:6px 0 0;font-size:16px">' + esc(s.name) + '</h4>' +
-      '<div class="kv">' + kv('Max', st.maxMph, ' mph') + kv('Avg', st.avgMph, ' mph') + kv('Dist', st.distanceMi, ' mi') + kv('Vert', st.verticalFt.toLocaleString(), ' ft') + '</div>' + chart(s) +
-      '<div class="row-btns"><button class="btn primary" id="hView">View</button><button class="btn" id="hGpx">' + I.download + 'GPX</button><button class="btn danger" id="hDel">' + I.trash + 'Delete</button></div>';
-    const pts = s.points.map((p) => ({ lat: p[1], lon: p[2], mph: p[4] }));
-    const view = () => {
-      live = pts; refreshTrack(); stopFollow();
-      const vs = pts.map((p) => eng.local(p.lat, p.lon)); const bb = new THREE.Box3().setFromPoints(vs); const c = bb.getCenter(new THREE.Vector3());
-      eng.flyTo(c, 340, -38, Math.max(bb.getSize(new THREE.Vector3()).length() * 1.6, 700));
-    };
-    $('hBack').onclick = renderHistory;
-    $('hView').onclick = () => { view(); closeSheets(); };
-    $('hGpx').onclick = () => download(s.name.replace(/[^a-z0-9]+/gi, '_') + '.gpx', toGpx(s));
-    $('hDel').onclick = () => { if (confirm('Delete this run?')) { deleteSession(s.id); renderHistory(); } };
-    view();
-  }
+  // ---------------------------------------------------------------- history
+  let replayT = 0;
+  const chart = (s: Session) => {
+    const pts = s.points; if (pts.length < 2) return '';
+    const Wd = 320, H = 110, t0 = pts[0][0], t1 = pts[pts.length - 1][0] || t0 + 1;
+    const eMin = Math.min(...pts.map((p) => p[3])), eMax = Math.max(...pts.map((p) => p[3])) || eMin + 1, vMax = Math.max(10, ...pts.map((p) => p[4]));
+    const X = (t: number) => ((t - t0) / (t1 - t0 || 1)) * Wd;
+    const E = (e: number) => H - 8 - ((e - eMin) / (eMax - eMin || 1)) * (H - 26);
+    const V = (v: number) => H - 4 - (v / vMax) * (H - 20);
+    const step = Math.max(1, Math.floor(pts.length / 220)); const sp = pts.filter((_, i) => i % step === 0);
+    const area = 'M0,' + H + ' ' + sp.map((p) => 'L' + X(p[0]).toFixed(1) + ',' + E(p[3]).toFixed(1)).join(' ') + ' L' + Wd + ',' + H + 'Z';
+    const segs = sp.slice(1).map((p, i) => '<line x1="' + X(sp[i][0]).toFixed(1) + '" y1="' + V(sp[i][4]).toFixed(1) + '" x2="' + X(p[0]).toFixed(1) + '" y2="' + V(p[4]).toFixed(1) + '" stroke="' + speedHex(p[4]) + '"/>').join('');
+    return '<svg class="chart" viewBox="0 0 ' + Wd + ' ' + H + '" preserveAspectRatio="none"><defs><linearGradient id="eg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,.22)"/><stop offset="1" stop-color="rgba(255,255,255,0)"/></linearGradient></defs>' +
+      '<path d="' + area + '" fill="url(#eg)"/><g stroke-width="2" stroke-linecap="round" fill="none">' + segs + '</g>' +
+      '<text x="4" y="12" fill="rgba(255,255,255,.55)" font-size="9" font-weight="600">' + n0(eMax) + ' ft · ' + Math.round(vMax) + ' mph</text></svg>';
+  };
+  const replay = (s: Session) => {
+    clearInterval(replayT); closeSheets(); stopFollow();
+    const pts = s.points; const b = new maplibregl.LngLatBounds(); pts.forEach((p) => b.extend([p[2], p[1]]));
+    map.fitBounds(b, { pitch: 60, bearing: map.getBearing(), padding: mobile() ? { top: 100, bottom: 140, left: 30, right: 70 } : 140, duration: 1600 });
+    const src = map.getSource('replay') as maplibregl.GeoJSONSource; const feats: any[] = []; let i = 1;
+    const per = Math.max(1, Math.ceil(pts.length / 240));
+    window.setTimeout(() => {
+      replayT = window.setInterval(() => {
+        for (let k = 0; k < per && i < pts.length; k++, i++) feats.push({ type: 'Feature', properties: { mph: (pts[i - 1][4] + pts[i][4]) / 2 }, geometry: { type: 'LineString', coordinates: [[pts[i - 1][2], pts[i - 1][1]], [pts[i][2], pts[i][1]]] } });
+        src.setData({ type: 'FeatureCollection', features: feats } as any);
+        const p = pts[Math.min(i, pts.length - 1)]; puck.setLngLat([p[2], p[1]]); if (!puckOn) { puck.addTo(map); puckOn = true; }
+        if (i > 1) puck.setRotation(brg(pts[i - 2][1], pts[i - 2][2], p[1], p[2]));
+        if (i >= pts.length) clearInterval(replayT);
+      }, 40);
+    }, 1700);
+  };
+  const renderHistory = () => {
+    const list = loadSessions().slice().reverse(); const body = $('histBody');
+    if (!list.length) { body.innerHTML = '<div class="empty">No saved runs yet. Tap <b>Record</b> on the mountain, or try <b>Simulate</b> and save it.</div>'; return; }
+    body.innerHTML = list.map((s) => '<div class="run" data-id="' + esc(s.id) + '"><div class="run-h"><b>' + esc(s.name) + '</b><span>' + fmtTime(s.stats.durationS) + '</span></div>' +
+      '<div class="run-s"><span>' + s.stats.maxMph.toFixed(0) + '<em>max mph</em></span><span>' + s.stats.avgMph.toFixed(0) + '<em>avg</em></span><span>' + s.stats.distanceMi.toFixed(2) + '<em>mi</em></span><span>' + n0(s.stats.verticalFt) + '<em>ft vert</em></span></div>' +
+      chart(s) + '<div class="row-btns"><button class="btn" data-a="replay">' + I.replay + 'Replay</button><button class="btn" data-a="gpx">' + I.download + 'GPX</button><button class="btn danger" data-a="del">' + I.trash + '</button></div></div>').join('');
+    body.querySelectorAll<HTMLButtonElement>('button[data-a]').forEach((b) => (b.onclick = () => {
+      const id = (b.closest('.run') as HTMLElement).dataset.id!; const s = loadSessions().find((x) => x.id === id); if (!s) return;
+      if (b.dataset.a === 'replay') replay(s);
+      else if (b.dataset.a === 'gpx') download('bogus-basin-' + new Date(s.startedAt).toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.gpx', toGpx(s));
+      else { deleteSession(id); renderHistory(); }
+    }));
+  };
 
-  // ------------------------------------------------ settings
-  const gk = $<HTMLInputElement>('gKey'); gk.value = localStorage.getItem(KEY) || '';
-  $('gSave').onclick = () => { const k = gk.value.trim(); if (!k) return toast('Paste a key first'); localStorage.setItem(KEY, k); closeSheets(); setStyle('google'); };
-  $('gClear').onclick = () => { localStorage.removeItem(KEY); gk.value = ''; toast('Key removed from this device'); if (gview) setStyle('winter'); };
+  // ---------------------------------------------------------------- Google Earth 3D (optional, lazy)
+  let gview: GoogleView | null = null;
+  const keyIn = $<HTMLInputElement>('gKey'); keyIn.value = localStorage.getItem(GKEY) || '';
+  const openEarth = async () => {
+    const key = localStorage.getItem(GKEY);
+    if (!key) { closeSheets(); $('panel-settings').classList.add('open'); keyIn.focus(); toast('Paste your Google Maps API key to open Google Earth 3D.'); return; }
+    closeSheets(); $('gstage').classList.remove('hidden'); toast('Loading Google Photorealistic 3D…');
+    try { const { createGoogleView } = await import('./google'); const c = map.getCenter(); gview = await createGoogleView($('gview'), key, trails, [c.lat, c.lng]); if (lastFix) gview.setSkier(lastFix.lat, lastFix.lon); }
+    catch (e: any) { toast('Google 3D failed: ' + (e?.message || e), 6000); closeEarth(); }
+  };
+  const closeEarth = () => { gview?.destroy(); gview = null; $('gview').innerHTML = ''; $('gstage').classList.add('hidden'); };
+  $('gClose').onclick = closeEarth;
+  $('gSave').onclick = () => { const v = keyIn.value.trim(); if (!v) return toast('Enter a key first'); localStorage.setItem(GKEY, v); openEarth(); };
+  $('gClear').onclick = () => { localStorage.removeItem(GKEY); keyIn.value = ''; toast('Key removed from this device'); };
 
-  syncDock();
-  $('loading').classList.add('done');
-  setTimeout(() => $('loading').remove(), 800);
+  // ---------------------------------------------------------------- go
+  map.once('load', () => {
+    addPillImages(map); applyGroups(); document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'); syncChrome(); syncDock();
+    VIEWS[0].go();
+    let done = false; const finish = () => { if (done) return; done = true; $('loading').classList.add('done'); document.body.classList.add('ready'); };
+    map.once('idle', finish); window.setTimeout(finish, 9000);
+  });
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
-boot().catch((e) => { console.error(e); const l = document.getElementById('loading'); if (l) l.innerHTML = '<p>Could not start the 3D map<br><small>' + String(e?.message || e) + '</small></p>'; });
-
-if (import.meta.env.PROD && 'serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+boot().catch((e) => { console.error(e); const l = $('loading'); l.querySelector('p')!.textContent = 'Failed to load: ' + (e?.message || e); });

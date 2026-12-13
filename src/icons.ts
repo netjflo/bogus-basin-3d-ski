@@ -24,6 +24,11 @@ export const I = {
   lift: svg('<path d="m3 6 18-3"/><path d="M12 4.5V10"/><rect x="6" y="10" width="12" height="9" rx="3"/><path d="M6 15h12"/>'),
   peak: svg('<path d="m3 20 6-11 4 6 3-4 5 9H3z"/>'),
   lodge: svg('<path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/>'),
+  compass: svg('<circle cx="12" cy="12" r="9.2" stroke-opacity=".35"/><path d="M12 4.2 14.6 12h-5.2L12 4.2z" fill="#ff453a" stroke="#ff453a"/><path d="M12 19.8 9.4 12h5.2L12 19.8z" fill="currentColor" stroke="none" fill-opacity=".85"/>'),
+  cube: svg('<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>'),
+  chev: svg('<path d="m6 9 6 6 6-6"/>'),
+  globe: svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>'),
+  replay: svg('<path d="M4 12a8 8 0 1 0 2.3-5.7L4 8.6"/><path d="M4 4v4.6h4.6"/><path d="m10.5 9 4.5 3-4.5 3V9z" fill="currentColor"/>'),
   pin: svg('<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>'),
 };
 export function diffIcon(group: string): string {

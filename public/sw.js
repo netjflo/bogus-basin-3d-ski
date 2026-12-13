@@ -1,8 +1,8 @@
-// Bogus Basin 3D service worker: stale-while-revalidate for the app + bundled data,
-// plus a bounded runtime cache for terrain/imagery tiles so recently viewed areas work with weak signal.
-const APP = 'bb3d-app-v1';
-const TILES = 'bb3d-tiles-v1';
-const MAX_TILES = 2500;
+// Bogus Basin 3D service worker: network-first for pages, stale-while-revalidate for app assets + data,
+// plus a bounded runtime cache for terrain/imagery/glyph tiles so recently viewed areas work with weak signal.
+const APP = 'bb3d-app-v3';
+const TILES = 'bb3d-tiles-v3';
+const MAX_TILES = 3000;
 let puts = 0;
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil((async () => {
@@ -17,8 +17,12 @@ self.addEventListener('fetch', (e) => {
   const req = e.request; if (req.method !== 'GET') return;
   const u = new URL(req.url);
   const same = u.origin === self.location.origin;
-  const tile = /elevation-tiles-prod|arcgisonline\.com/.test(u.href);
+  const tile = /elevation-tiles-prod|arcgisonline\.com|nationalmap\.gov|openfreemap\.org/.test(u.href);
   if (!same && !tile) return; // Google tiles etc. go straight to network
+  if (req.mode === 'navigate') {
+    e.respondWith(fetch(req).then((r) => { caches.open(APP).then((c) => c.put(req, r.clone())); return r; }).catch(async () => (await caches.match(req)) || Response.error()));
+    return;
+  }
   e.respondWith((async () => {
     const cache = await caches.open(tile ? TILES : APP);
     const hit = await cache.match(req);
