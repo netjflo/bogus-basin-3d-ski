@@ -1,0 +1,254 @@
+{
+ "type": "FeatureCollection",
+ "name": "Bogus Basin points of interest",
+ "attribution": "\u00a9 OpenStreetMap contributors (ODbL)",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Mores Mountain",
+    "kind": "peak",
+    "elev_ft": 7223,
+    "osm_ele_m": "2202"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.090672,
+     43.79128
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Shafer Butte",
+    "kind": "peak",
+    "elev_ft": 7580,
+    "osm_ele_m": "2308"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.088952,
+     43.771596
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Deer Point",
+    "kind": "peak",
+    "elev_ft": 7053,
+    "osm_ele_m": "2150"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.099005,
+     43.75489
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Doe Point",
+    "kind": "peak",
+    "elev_ft": 7055,
+    "osm_ele_m": "2151"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.09595,
+     43.75489
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Pine Creek Base",
+    "kind": "lodge",
+    "elev_ft": 5760
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.070143,
+     43.766173
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Bob's Knob",
+    "kind": "peak",
+    "elev_ft": 6628,
+    "osm_ele_m": "2024"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.066329,
+     43.761088
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Little Deer Point",
+    "kind": "peak",
+    "elev_ft": 6574,
+    "osm_ele_m": "1997"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.109745,
+     43.743734
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Lower Point",
+    "kind": "peak",
+    "elev_ft": null,
+    "osm_ele_m": "1852"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.121916,
+     43.737789
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Lodge Cat Track",
+    "kind": "lodge",
+    "elev_ft": 7163
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.096965,
+     43.774865
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "J. R. Simplot Lodge",
+    "kind": "lodge",
+    "elev_ft": 6179
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.103172,
+     43.764514
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Lodge Cat Track",
+    "kind": "lodge",
+    "elev_ft": 7150
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.090038,
+     43.774605
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Shafer Butte Lookout",
+    "kind": "landmark",
+    "elev_ft": 7579
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.088398,
+     43.771513
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Pioneer Lodge",
+    "kind": "lodge",
+    "elev_ft": 6758
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.102041,
+     43.77133
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Frontier Point Nordic Lodge",
+    "kind": "lodge",
+    "elev_ft": 6222
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.110949,
+     43.768237
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Lodge Cat Track",
+    "kind": "lodge",
+    "elev_ft": 6849
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.100112,
+     43.772379
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Lodge Cat Track",
+    "kind": "lodge",
+    "elev_ft": 7114
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -116.091474,
+     43.774725
+    ]
+   }
+  }
+ ]
+}

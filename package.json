@@ -1,0 +1,22 @@
+{
+  "name": "bogus-basin-3d-ski",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "3D ski map + GPS run tracker for Bogus Basin, Boise, Idaho",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "build:data": "python3 scripts/build_data.py",
+    "verify": "node scripts/verify-assets.mjs"
+  },
+  "dependencies": {
+    "cesium": "^1.148.1"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vite-plugin-static-copy": "^4.1.1"
+  }
+}

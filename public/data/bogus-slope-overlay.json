@@ -1,0 +1,97 @@
+{
+ "bounds": {
+  "west": -116.14,
+  "south": 43.738,
+  "east": -116.064,
+  "north": 43.792
+ },
+ "width": 1400,
+ "height": 1368,
+ "cellSizeM": [
+  4.36,
+  4.36
+ ],
+ "classes": [
+  {
+   "min": 0,
+   "max": 15,
+   "rgba": [
+    46,
+    204,
+    113,
+    40
+   ],
+   "label": "< 15\u00b0",
+   "name": "Gentle"
+  },
+  {
+   "min": 15,
+   "max": 25,
+   "rgba": [
+    52,
+    152,
+    219,
+    170
+   ],
+   "label": "15\u201325\u00b0",
+   "name": "Cruiser"
+  },
+  {
+   "min": 25,
+   "max": 30,
+   "rgba": [
+    241,
+    196,
+    15,
+    190
+   ],
+   "label": "25\u201330\u00b0",
+   "name": "Moderate steep"
+  },
+  {
+   "min": 30,
+   "max": 35,
+   "rgba": [
+    243,
+    130,
+    25,
+    205
+   ],
+   "label": "30\u201335\u00b0",
+   "name": "Steep"
+  },
+  {
+   "min": 35,
+   "max": 45,
+   "rgba": [
+    231,
+    40,
+    40,
+    215
+   ],
+   "label": "35\u201345\u00b0",
+   "name": "Very steep / avalanche terrain"
+  },
+  {
+   "min": 45,
+   "max": 91,
+   "rgba": [
+    200,
+    40,
+    220,
+    225
+   ],
+   "label": "> 45\u00b0",
+   "name": "Extreme"
+  }
+ ],
+ "areaPercent": {
+  "< 15\u00b0": 13.8,
+  "15\u201325\u00b0": 46.7,
+  "25\u201330\u00b0": 23.1,
+  "30\u201335\u00b0": 11.4,
+  "35\u201345\u00b0": 4.8,
+  "> 45\u00b0": 0.2
+ },
+ "source": "AWS Terrain Tiles (Mapzen Terrarium, USGS 3DEP) z14"
+}

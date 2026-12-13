@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1220" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Bogus 3D" />
+  <meta name="description" content="3D ski map, slope-angle overlay and GPS run tracker for Bogus Basin, Boise, Idaho." />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <title>Bogus Basin 3D · Ski Map & Run Tracker</title>
+  <script>window.CESIUM_BASE_URL = './cesium/';</script>
+</head>
+<body>
+  <div id="cesium"></div>
+
+  <header class="topbar glass">
+    <div class="brand"><span class="logo">⛷</span><div><b>Bogus Basin 3D</b><small id="modeLabel">Satellite 3D · loading…</small></div></div>
+    <nav class="topnav">
+      <button class="icon-btn" data-panel="views" title="Camera views">🎥</button>
+      <button class="icon-btn" data-panel="layers" title="Layers & filters">🗺️</button>
+      <button class="icon-btn" data-panel="history" title="Run history">📈</button>
+      <button class="icon-btn" data-panel="settings" title="Settings">⚙️</button>
+    </nav>
+  </header>
+
+  <section id="hud" class="hud glass">
+    <div class="hud-speed"><span id="hSpeed">0</span><small>mph</small></div>
+    <div class="hud-grid">
+      <div><label>Max</label><span id="hMax">0</span><small>mph</small></div>
+      <div><label>Elev</label><span id="hElev">–</span><small>ft</small></div>
+      <div><label>Slope</label><span id="hSlope">–</span><small>°</small></div>
+      <div><label>Vert</label><span id="hVert">0</span><small>ft</small></div>
+      <div><label>Dist</label><span id="hDist">0.00</span><small>mi</small></div>
+      <div><label>Time</label><span id="hTime">0:00</span></div>
+    </div>
+    <div id="hStatus" class="hud-status">GPS off</div>
+  </section>
+
+  <section class="controls">
+    <button id="btnLocate" class="ctl glass" title="Start GPS"><span>📍</span><small>GPS</small></button>
+    <button id="btnFollow" class="ctl glass" title="Follow me 3D chase cam"><span>🎯</span><small>Follow</small></button>
+    <button id="btnRecord" class="ctl glass rec" title="Record"><span>⏺</span><small>Record</small></button>
+    <button id="btnFinish" class="ctl glass" title="Finish & save" disabled><span>💾</span><small>Save</small></button>
+    <button id="btnSim" class="ctl glass" title="Simulate a ski run"><span>🎿</span><small>Simulate</small></button>
+  </section>
+
+  <aside id="legend" class="legend glass hidden">
+    <div class="legend-title">Slope angle <small>tap to isolate</small></div>
+    <div id="legendRows"></div>
+  </aside>
+
+  <!-- Drawers -->
+  <aside id="panel-views" class="drawer glass">
+    <div class="drawer-head"><h2>Camera views</h2><button class="close">✕</button></div>
+    <div id="viewButtons" class="btn-grid"></div>
+  </aside>
+
+  <aside id="panel-layers" class="drawer glass">
+    <div class="drawer-head"><h2>Layers & filters</h2><button class="close">✕</button></div>
+    <h3>3D base</h3>
+    <div class="seg" id="baseSeg">
+      <button data-base="satellite" class="on">Satellite 3D</button>
+      <button data-base="google">Google Earth 3D</button>
+    </div>
+    <h3>Slope angle overlay</h3>
+    <label class="row"><input type="checkbox" id="tglSlope" /> Show slope colors</label>
+    <label class="row slider">Opacity <input type="range" id="slopeOpacity" min="0.1" max="1" step="0.05" value="0.6" /><output id="slopeOpacityOut">60%</output></label>
+    <h3>Trails</h3>
+    <div id="trailFilters" class="chips"></div>
+    <label class="row"><input type="checkbox" id="tglTrailLabels" checked /> Trail names</label>
+    <h3>Lifts & places</h3>
+    <label class="row"><input type="checkbox" id="tglLifts" checked /> Chairlifts & towers</label>
+    <label class="row"><input type="checkbox" id="tglPois" checked /> Peaks & lodges</label>
+    <h3>Terrain</h3>
+    <label class="row slider">Vertical exaggeration <input type="range" id="exag" min="1" max="3" step="0.1" value="1" /><output id="exagOut">1.0×</output></label>
+  </aside>
+
+  <aside id="panel-history" class="drawer glass">
+    <div class="drawer-head"><h2>Run history</h2><button class="close">✕</button></div>
+    <div id="sessionDetail" class="hidden"></div>
+    <div id="sessionList"></div>
+  </aside>
+
+  <aside id="panel-settings" class="drawer glass">
+    <div class="drawer-head"><h2>Settings</h2><button class="close">✕</button></div>
+    <h3>Google Earth Photorealistic 3D Tiles</h3>
+    <p class="muted">Paste a Google Maps Platform API key with the <b>Map Tiles API</b> enabled. It is stored only on this device (localStorage) and never leaves your phone except to call Google.</p>
+    <input id="googleKey" type="password" placeholder="AIza…" autocomplete="off" spellcheck="false" />
+    <div class="btn-row"><button id="saveKey" class="primary">Save & use Google 3D</button><button id="clearKey">Remove key</button></div>
+    <h3>Recording</h3>
+    <label class="row"><input type="checkbox" id="tglWake" checked /> Keep screen awake while recording</label>
+    <h3>Simulation</h3>
+    <label class="row">Route <select id="simRoute"></select></label>
+    <label class="row">Playback <select id="simSpeed"><option value="1">1× real time</option><option value="2" selected>2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
+    <h3>About</h3>
+    <p class="muted">Trails & lifts © OpenStreetMap contributors (ODbL). Elevation: AWS Terrain Tiles / USGS 3DEP. Imagery © Esri, Maxar, Earthstar Geographics. Not an official Bogus Basin product — always obey resort signage and closures.</p>
+  </aside>
+
+  <div id="infoCard" class="info-card glass hidden"></div>
+  <div id="toast" class="toast hidden"></div>
+  <div id="loading" class="loading"><div class="spinner"></div><p>Building 3D Bogus Basin…</p></div>
+
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>
