@@ -68,9 +68,9 @@ export const pitchK = (pitch: number) => { const t = Math.min(1, Math.max(0, pit
 export function applyLineScale(map: MLMap, pitch: number) {
   const k = pitchK(pitch);
   for (const id of Object.keys(LINE_WIDTHS)) if (map.getLayer(id)) map.setPaintProperty(id, 'line-width', Wk(LINE_WIDTHS[id], k, id));
-  // true-width ribbons read as blobs from straight above: keep them a faint snow-tint, fainter top-down
+  // Blender-painted run corridors: a touch quieter straight down, where they cover the most screen
   const t = Math.min(1, pitch / 50);
-  if (map.getLayer('ribbon-fill')) map.setPaintProperty('ribbon-fill', 'fill-opacity', ['interpolate', ['linear'], ['zoom'], 14, 0, 15, 0.05 + 0.03 * t, 17, 0.07 + 0.04 * t]);
+  if (map.getLayer('run-snow')) map.setPaintProperty('run-snow', 'raster-opacity', ['interpolate', ['linear'], ['zoom'], 12, 0.32 + 0.08 * t, 14, 0.52 + 0.1 * t, 16.5, 0.68 + 0.1 * t]);
 }
 const W = (a: number, b: number, c: number, d: number): ExpressionSpecification => ['interpolate', ['exponential', 1.6], ['zoom'], 12, a, 14, b, 16, c, 18.5, d];
 export const MAJOR_POIS = ['Shafer Butte', 'Deer Point', 'Pioneer Lodge', 'J. R. Simplot Lodge', 'Frontier Point Nordic Lodge'];
@@ -79,6 +79,8 @@ const LINE: ExpressionSpecification = ['==', ['geometry-type'], 'LineString'];
 const FONT_B = ['Noto Sans Bold'];
 const FONT_R = ['Noto Sans Regular'];
 
+// georeferenced bounds of the Blender snow-corridor bake (scripts/terrain, snow_grid.json); mercator-linear like all image sources
+export const SNOW_BOUNDS = { west: -116.118, east: -116.05399683, north: 43.788, south: 43.75000148 };
 export interface StyleData { ribbons: any; trails: any; lifts: any; liftLabels: any; pois: any; slopeBounds: { west: number; south: number; east: number; north: number } }
 
 export function buildStyle(d: StyleData): StyleSpecification {
@@ -97,6 +99,7 @@ export function buildStyle(d: StyleData): StyleSpecification {
       slope: { type: 'image', url: './data/bogus-slope-overlay.png', coordinates: [[b.west, b.north], [b.east, b.north], [b.east, b.south], [b.west, b.south]] },
       trails: { type: 'geojson', data: d.trails, attribution: 'Trails & lifts © OpenStreetMap contributors' },
       ribbons: { type: 'geojson', data: d.ribbons },
+      'run-snow': { type: 'image', url: './data/run-snow.webp', coordinates: [[SNOW_BOUNDS.west, SNOW_BOUNDS.north], [SNOW_BOUNDS.east, SNOW_BOUNDS.north], [SNOW_BOUNDS.east, SNOW_BOUNDS.south], [SNOW_BOUNDS.west, SNOW_BOUNDS.south]] },
       mask: { type: 'geojson', data: './data/bogus-mask.geojson' },
       boundary: { type: 'geojson', data: './data/bogus-boundary.geojson' },
       lifts: { type: 'geojson', data: d.lifts },
@@ -121,12 +124,12 @@ export function buildStyle(d: StyleData): StyleSpecification {
         paint: { 'line-color': 'rgba(255, 240, 215, 1)', 'line-width': ['interpolate', ['linear'], ['zoom'], 13.6, 0.5, 15, 0.9, 17, 1.5], 'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.6, 0, 14.2, 0.32, 16, 0.45] } },
 
       // tabletop focus: subdued, cooler surroundings with a feathered edge and a soft rim
+      // painted run corridors, rendered in Blender over the lidar mesh from the smoothed centrelines + width model
+      { id: 'run-snow', type: 'raster', source: 'run-snow', paint: { 'raster-opacity': 0.76, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } },
       { id: 'mask-fill', type: 'fill', source: 'mask', paint: { 'fill-color': '#0e1826', 'fill-opacity': ['min', 0.66, ['*', ['get', 'o'], 1.65]], 'fill-antialias': false } },
       { id: 'rim-glow', type: 'line', source: 'boundary', layout: { 'line-join': 'round' }, paint: { 'line-color': '#cfe6ff', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 6, 16, 18], 'line-blur': ['interpolate', ['linear'], ['zoom'], 12, 5, 16, 14], 'line-opacity': 0.2 } },
       { id: 'rim', type: 'line', source: 'boundary', layout: { 'line-join': 'round' }, paint: { 'line-color': 'rgba(225, 238, 255, 0.5)', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1, 16, 1.6] } },
       // ski runs: true-width ribbons from the cleared-corridor audit
-      { id: 'ribbon-fill', type: 'fill', source: 'ribbons', minzoom: 14, paint: { 'fill-color': '#eef4ff', 'fill-antialias': false,
-        'fill-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0, 15, 0.08, 17, 0.11] } },
       { id: 'ribbon-sel', type: 'fill', source: 'ribbons', filter: ['==', ['get', 'name'], '__none__'], paint: { 'fill-color': '#ffffff', 'fill-opacity': 0.16 } },
       // ski runs
       { id: 'trail-area', type: 'fill', source: 'trails', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': match('color'), 'fill-opacity': 0.16 } },

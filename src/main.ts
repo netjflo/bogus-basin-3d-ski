@@ -134,7 +134,7 @@ async function boot() {
 
   // ---------------------------------------------------------------- layers
   const visible = new Set<Group>(GROUPS.map((g) => g.id));
-  const TRAIL_LAYERS = ['trail-area', 'trail-area-edge', 'trail-casing', 'trail-line', 'trail-dash', 'trail-hit', 'trail-label', 'nordic-label', 'ribbon-fill', 'bc-casing', 'bc-line', 'bc-label'];
+  const TRAIL_LAYERS = ['trail-area', 'trail-area-edge', 'trail-casing', 'trail-line', 'trail-dash', 'trail-hit', 'trail-label', 'nordic-label', 'bc-casing', 'bc-line', 'bc-label'];
   const baseFilters: Record<string, any> = {};
   const applyGroups = () => {
     for (const id of TRAIL_LAYERS) { if (!(id in baseFilters)) baseFilters[id] = map.getFilter(id);
@@ -167,7 +167,7 @@ async function boot() {
   $<HTMLInputElement>('lRelief').onchange = (e) => vis(['relief-ao', 'relief-sun'], (e.target as HTMLInputElement).checked);
   $<HTMLInputElement>('lContour').onchange = (e) => vis(['contour-minor', 'contour-index', 'contour-label'], (e.target as HTMLInputElement).checked);
   $<HTMLInputElement>('lTable').onchange = (e) => vis(['mask-fill', 'rim', 'rim-glow'], (e.target as HTMLInputElement).checked);
-  $<HTMLInputElement>('lRibbon').onchange = (e) => vis(['ribbon-fill', 'ribbon-sel'], (e.target as HTMLInputElement).checked);
+  $<HTMLInputElement>('lRibbon').onchange = (e) => vis(['run-snow', 'ribbon-sel'], (e.target as HTMLInputElement).checked);
   $<HTMLInputElement>('lHill').onchange = (e) => vis(['hillshade'], (e.target as HTMLInputElement).checked);
   $<HTMLInputElement>('lExag').oninput = (e) => { const v = +(e.target as HTMLInputElement).value; map.setTerrain({ source: 'dem', exaggeration: v }); $('lExagOut').textContent = v.toFixed(2) + '×'; };
   $<HTMLInputElement>('lSlopeOp').oninput = (e) => { const v = +(e.target as HTMLInputElement).value; map.setPaintProperty('slope', 'raster-opacity', v); $('lSlopeOpOut').textContent = Math.round(v * 100) + '%'; };
