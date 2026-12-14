@@ -28,3 +28,11 @@ Live: https://netjflo.github.io/bogus-basin-3d-ski/
 Data: trails and lifts © OpenStreetMap contributors (ODbL). Elevation from USGS 3DEP via AWS Terrain Tiles. Imagery © Esri, Maxar, Earthstar Geographics. This is not an official Bogus Basin product.
 
 `npm ci && npm run dev` · `npm run build` · pushing to `main` deploys to GitHub Pages.
+
+## v5: tabletop focus, true-width runs, backcountry, accuracy audit
+- **Tabletop focus.** The ski area boundary (runs and lifts buffered 70 m) gets a soft rim, and the land outside fades into a cool, darker haze. There is a reset button (cube icon), and the camera is bounded and has a zoom floor. You can turn the effect off under Layers > Tabletop focus.
+- **True-width run ribbons.** Each run is drawn at its measured cut width with a crisp centreline. Toggle under Layers.
+- **Trail lines checked against the cleared tree corridors** (canopy height model) and re-centred where they drifted. Report: docs-trail-audit-v5.md.
+- **Names and difficulties cross-checked** against the official Bogus Basin trail list.
+- **Backcountry / uphill routes** come from OpenStreetMap piste:type=skitour and are drawn as dashed orange lines with an out-of-bounds warning. Bogus Basin currently prohibits uphill traffic.
+- The v4 state is kept on branch \`v4-backup\` and tag \`v4\`.

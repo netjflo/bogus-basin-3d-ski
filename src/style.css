@@ -142,3 +142,6 @@ input[type=password] { width: 100%; max-width: none; height: 40px; }
 .loading p { font-size: 13px; font-weight: 600; letter-spacing: .04em; color: rgba(255,255,255,.7); margin: 0; }
 .ring { width: 36px; height: 36px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,.15); border-top-color: #5ac8fa; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+.cnote { margin: 12px 0 0; font-size: 12px; line-height: 1.5; color: rgba(255,255,255,.72); border-top: 1px solid rgba(255,255,255,.08); padding-top: 10px; }
+.cnote .warn { color: #ffb36b; font-weight: 650; }

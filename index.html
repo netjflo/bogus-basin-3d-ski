@@ -26,6 +26,7 @@
 
   <nav class="stack glass" id="stack">
     <button id="tCompass" class="sbtn" aria-label="Reset north" title="Reset north"></button>
+    <button id="tTable" class="sbtn" aria-label="Tabletop view" title="Reset to tabletop view"></button>
     <button id="tPitch" class="sbtn txt" aria-label="Toggle 3D" title="Toggle 3D">2D</button>
     <button class="sbtn" data-panel="layers" aria-label="Layers" title="Layers"></button>
     <button class="sbtn" data-panel="history" aria-label="Run history" title="Run history"></button>
@@ -61,7 +62,9 @@
     <div class="sheet-head"><h2>Layers</h2><button class="x" aria-label="Close"></button></div>
     <h3>Map</h3>
     <div class="seg wide" id="baseSeg"><button data-base="sat" class="on">Satellite</button><button data-base="topo">Topo</button><button data-base="earth">Google Earth</button></div>
+    <label class="tgl"><span>Tabletop focus</span><input type="checkbox" id="lTable" checked /><i></i></label>
     <h3>Runs</h3>
+    <label class="tgl"><span>True-width run ribbons</span><input type="checkbox" id="lRibbon" checked /><i></i></label>
     <div id="groupChips" class="chips"></div>
     <label class="tgl"><span>Lifts</span><input type="checkbox" id="lLifts" checked /><i></i></label>
     <label class="tgl"><span>Labels</span><input type="checkbox" id="lLabels" checked /><i></i></label>

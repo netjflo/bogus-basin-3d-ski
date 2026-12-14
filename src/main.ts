@@ -37,6 +37,8 @@ async function boot() {
     fetch(DATA + 'sim-routes.json').then((r) => r.json()),
     fetch(DATA + 'bogus-slope-overlay.json').then((r) => r.json()),
   ]);
+  const ribbons = await fetch(DATA + 'bogus-ribbons.geojson').then((r) => r.json()).catch(() => ({ type: 'FeatureCollection', features: [] }));
+  ribbons.features.forEach((f: any) => { f.properties.group = groupOf(f.properties); });
   const routes: SimRoute[] = sims.routes;
   await installDemProtocol();
 
@@ -64,8 +66,8 @@ async function boot() {
   // ---------------------------------------------------------------- map
   const map = new maplibregl.Map({
     container: 'map',
-    style: buildStyle({ trails, lifts, liftLabels, pois, slopeBounds: slopeMeta.bounds }),
-    center: bb.getCenter(), zoom: mobile() ? 13.4 : 13.9, pitch: 62, bearing: VIEW_BEARING, maxPitch: 85, minZoom: 9, maxZoom: 18.5,
+    style: buildStyle({ ribbons, trails, lifts, liftLabels, pois, slopeBounds: slopeMeta.bounds }),
+    center: bb.getCenter(), zoom: mobile() ? 13.4 : 13.9, pitch: 62, bearing: VIEW_BEARING, maxPitch: 85, minZoom: 11.3, maxZoom: 18.5, maxBounds: [[-116.24, 43.69], [-115.94, 43.85]],
     attributionControl: false, canvasContextAttributes: { antialias: true }, fadeDuration: 220, dragRotate: true, pitchWithRotate: true, touchPitch: true,
   } as any);
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
@@ -95,6 +97,8 @@ async function boot() {
   };
   map.on('move', syncChrome);
   $('tCompass').onclick = () => map.easeTo({ bearing: 0, duration: 700 });
+  $('tTable').innerHTML = I.cube;
+  $('tTable').onclick = () => { stopFollow(); hideCard(); VIEWS[0].go(); };
   $('tPitch').onclick = () => map.easeTo({ pitch: map.getPitch() > 8 ? 0 : 62, duration: 800 });
 
   // ---------------------------------------------------------------- camera presets
@@ -103,7 +107,7 @@ async function boot() {
   const liftView = (prefix: string, zoom = 14.9) => { const f = liftF(prefix); const c = f.geometry.coordinates; const a = c[0], z = c[c.length - 1];
     const [lo, hi] = (a[2] ?? 0) < (z[2] ?? 0) ? [a, z] : [z, a]; return { center: lineMid(c), zoom, bearing: brg(lo[1], lo[0], hi[1], hi[0]), pitch: 66 }; };
   const VIEWS: { name: string; icon: string; go: () => void }[] = [
-    { name: 'Full Mountain', icon: I.mountain, go: () => map.flyTo({ center: frontC, offset: mobile() ? [48, 30] : [0, 20], zoom: mobile() ? 12.95 : 13.85, pitch: 63, bearing: VIEW_BEARING, duration: 2200 }) },
+    { name: 'Full Mountain', icon: I.mountain, go: () => map.flyTo({ center: mobile() ? [-116.0915, 43.7672] as [number, number] : frontC, offset: mobile() ? [0, 10] : [0, 20], zoom: mobile() ? 12.42 : 13.85, pitch: 63, bearing: VIEW_BEARING, duration: 2200 }) },
     { name: 'Deer Point', icon: I.peak, go: () => map.flyTo({ center: poiLL('Deer Point'), zoom: 15.4, pitch: 68, bearing: VIEW_BEARING, duration: 2400 }) },
     { name: 'Superior', icon: I.lift, go: () => map.flyTo({ ...liftView('Superior'), duration: 2400 }) },
     { name: 'Pine Creek', icon: I.lift, go: () => map.flyTo({ ...liftView('Pine Creek', 14.6), duration: 2400 }) },
@@ -126,14 +130,14 @@ async function boot() {
 
   // ---------------------------------------------------------------- layers
   const visible = new Set<Group>(GROUPS.map((g) => g.id));
-  const TRAIL_LAYERS = ['trail-area', 'trail-area-edge', 'trail-casing', 'trail-line', 'trail-dash', 'trail-hit', 'trail-label', 'nordic-label'];
+  const TRAIL_LAYERS = ['trail-area', 'trail-area-edge', 'trail-casing', 'trail-line', 'trail-dash', 'trail-hit', 'trail-label', 'nordic-label', 'ribbon-fill', 'bc-casing', 'bc-line', 'bc-label'];
   const baseFilters: Record<string, any> = {};
   const applyGroups = () => {
     for (const id of TRAIL_LAYERS) { if (!(id in baseFilters)) baseFilters[id] = map.getFilter(id);
       map.setFilter(id, ['all', baseFilters[id] ?? true, ['in', ['get', 'group'], ['literal', [...visible]]]] as any); }
   };
   for (const g of GROUPS) {
-    const c = document.createElement('button'); c.className = 'chip'; c.innerHTML = diffIcon(g.id === 'freeride' ? 'park' : g.id === 'nordic' ? 'nordic' : g.id) + esc(g.label);
+    const c = document.createElement('button'); c.className = 'chip'; c.innerHTML = diffIcon(g.id === 'freeride' ? 'park' : g.id) + esc(g.label);
     c.onclick = () => { if (visible.has(g.id)) visible.delete(g.id); else visible.add(g.id); c.classList.toggle('off', !visible.has(g.id)); applyGroups(); };
     $('groupChips').appendChild(c);
   }
@@ -158,6 +162,8 @@ async function boot() {
   $<HTMLInputElement>('lSun').oninput = (e) => applySun(+(e.target as HTMLInputElement).value);
   $<HTMLInputElement>('lRelief').onchange = (e) => vis(['relief-ao', 'relief-sun'], (e.target as HTMLInputElement).checked);
   $<HTMLInputElement>('lContour').onchange = (e) => vis(['contour-minor', 'contour-index', 'contour-label'], (e.target as HTMLInputElement).checked);
+  $<HTMLInputElement>('lTable').onchange = (e) => vis(['mask-fill', 'rim', 'rim-glow'], (e.target as HTMLInputElement).checked);
+  $<HTMLInputElement>('lRibbon').onchange = (e) => vis(['ribbon-fill', 'ribbon-sel'], (e.target as HTMLInputElement).checked);
   $<HTMLInputElement>('lHill').onchange = (e) => vis(['hillshade'], (e.target as HTMLInputElement).checked);
   $<HTMLInputElement>('lExag').oninput = (e) => { const v = +(e.target as HTMLInputElement).value; map.setTerrain({ source: 'dem', exaggeration: v }); $('lExagOut').textContent = v.toFixed(2) + '×'; };
   $<HTMLInputElement>('lSlopeOp').oninput = (e) => { const v = +(e.target as HTMLInputElement).value; map.setPaintProperty('slope', 'raster-opacity', v); $('lSlopeOpOut').textContent = Math.round(v * 100) + '%'; };
@@ -173,10 +179,12 @@ async function boot() {
 
   // ---------------------------------------------------------------- tap to inspect
   const probe = new maplibregl.Marker({ element: Object.assign(document.createElement('div'), { className: 'probe' }) });
-  const hideCard = () => { $('card').classList.add('hidden'); map.setFilter('trail-sel-glow', ['==', ['get', 'name'], '__none__']); map.setFilter('lift-sel-glow', ['==', ['get', 'name'], '__none__']); probe.remove(); };
+  const hideCard = () => { $('card').classList.add('hidden'); map.setFilter('trail-sel-glow', ['==', ['get', 'name'], '__none__']); map.setFilter('ribbon-sel', ['==', ['get', 'name'], '__none__']); map.setFilter('lift-sel-glow', ['==', ['get', 'name'], '__none__']); probe.remove(); };
   const stat = (k: string, v: string, u = '') => '<div><span>' + k + '</span><b>' + v + (u ? '<small>' + u + '</small>' : '') + '</b></div>';
+  let cardNote = '';
   const showCard = (badge: string, title: string, sub: string, stats: string) => {
-    const c = $('card'); c.innerHTML = '<div class="card-h"><div class="dbadge">' + badge + '</div><div><h3>' + esc(title) + '</h3><p>' + esc(sub) + '</p></div><button class="x" aria-label="Close">' + I.close + '</button></div><div class="cstats">' + stats + '</div>';
+    const c = $('card'); c.innerHTML = '<div class="card-h"><div class="dbadge">' + badge + '</div><div><h3>' + esc(title) + '</h3><p>' + esc(sub) + '</p></div><button class="x" aria-label="Close">' + I.close + '</button></div><div class="cstats">' + stats + '</div>' + (cardNote ? '<p class="cnote">' + cardNote + '</p>' : '');
+    cardNote = '';
     c.classList.remove('hidden'); (c.querySelector('.x') as HTMLButtonElement).onclick = hideCard;
   };
   const aspectOfLines = (lines: number[][][]) => { let x = 0, y = 0; for (const l of lines) for (const c of l) { const a = dem.aspectAt(c[1], c[0]); if (a) { const m = Math.hypot(a.gx, a.gy) || 1; x += a.gx / m; y += a.gy / m; } }
@@ -191,8 +199,15 @@ async function boot() {
     const mx = Math.max(...segs.map((s: any) => s.properties.max_slope_deg || 0));
     const asp = aspectOfLines(lines); const g = groupInfo(p.group);
     map.setFilter('trail-sel-glow', name ? ['==', ['get', 'name'], name] : ['==', ['id'], f.id]);
+    map.setFilter('ribbon-sel', name ? ['==', ['get', 'name'], name] : ['==', ['get', 'tid'], p.id ?? '__none__']);
     map.setFilter('lift-sel-glow', ['==', ['get', 'name'], '__none__']); probe.remove();
     const type = p.type === 'downhill' ? (p.grooming ? 'Groomed' : 'Ungroomed') : p.type === 'nordic' ? 'Nordic ' + (p.grooming || '') : p.type;
+    const au = typeof p.audit === 'string' ? JSON.parse(p.audit) : p.audit;
+    const notes: string[] = [];
+    if (p.official) notes.push('Official map: ' + p.official + (p.official_lifts ? ' · ' + p.official_lifts : ''));
+    if (au && au.inside_after_pct != null) notes.push('Lidar check: ' + au.inside_after_pct + '% inside the cleared run corridor' + (p.width_m ? ' · ~' + p.width_m + ' m wide' : '') + (au.snapped ? ' · re-centered on the cut' : ''));
+    if (p.group === 'backcountry') notes.push('<b class="warn">Out of bounds in places: not patrolled, avalanche terrain.</b> Bogus Basin currently prohibits uphill traffic of any kind. Check the daily report before you go.');
+    cardNote = notes.join('<br>');
     showCard(diffIcon(p.group === 'freeride' ? 'park' : p.group), name || 'Unnamed run', g.label + ' · ' + g.long + ' · ' + type,
       stat('Length', (len / 1609.344).toFixed(2), 'mi') + stat('Vertical', n0(Math.max(0, top - bot)), 'ft') + stat('Aspect', isNaN(asp) ? '–' : compass8(asp) + ' ' + Math.round(asp) + '°') +
       stat('Avg slope', avg.toFixed(0) + '°') + stat('Max slope', mx.toFixed(0) + '°') + stat('Elevation', n0(top) + '–' + n0(bot), 'ft'));

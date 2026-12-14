@@ -39,6 +39,7 @@ export function diffIcon(group: string): string {
     case 'black': return '<svg ' + s + '><path d="M12 3 21 12 12 21 3 12z" fill="#0b0f19" stroke="#f8fafc" stroke-width="1.4"/></svg>';
     case 'double': return '<svg class="dif wide" viewBox="0 0 40 24"><path d="M11 3 19 12 11 21 3 12z" fill="#0b0f19" stroke="#ef4444" stroke-width="1.4"/><path d="M29 3 37 12 29 21 21 12z" fill="#0b0f19" stroke="#ef4444" stroke-width="1.4"/></svg>';
     case 'park': return '<svg ' + s + '><rect x="4" y="7" width="16" height="10" rx="5" fill="#f59e0b"/></svg>';
+    case 'backcountry': return '<svg ' + s + '><path d="M3 12h18" stroke="#ff8a1f" stroke-width="3.2" stroke-dasharray="4 2.5"/></svg>';
     default: return '<svg ' + s + '><path d="M4 12h16" stroke="#c084fc" stroke-width="3" stroke-dasharray="3 2"/></svg>';
   }
 }

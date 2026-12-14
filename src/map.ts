@@ -6,18 +6,20 @@ export const USGS_TOPO = 'https://basemap.nationalmap.gov/arcgis/rest/services/U
 export const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 export const GLYPHS = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
 
-export type Group = 'green' | 'blue' | 'black' | 'double' | 'freeride' | 'nordic';
+export type Group = 'green' | 'blue' | 'black' | 'double' | 'freeride' | 'nordic' | 'backcountry';
 export const GROUPS: { id: Group; label: string; long: string; color: string; casing: string }[] = [
   { id: 'green', label: 'Green', long: 'Beginner', color: '#17d17f', casing: 'rgba(2,28,16,0.9)' },
   { id: 'blue', label: 'Blue', long: 'Intermediate', color: '#2f8dff', casing: 'rgba(2,16,40,0.9)' },
   { id: 'black', label: 'Black', long: 'Advanced', color: '#0c0e13', casing: '#f4f6fa' },
   { id: 'double', label: 'Double Black', long: 'Expert', color: '#0c0e13', casing: '#ff2d55' },
-  { id: 'freeride', label: 'Off-piste', long: 'Freeride / glades', color: '#ffb22e', casing: 'rgba(40,22,0,0.85)' },
+  { id: 'freeride', label: 'Park / Off-piste', long: 'Terrain park / freeride', color: '#ffb22e', casing: 'rgba(40,22,0,0.85)' },
   { id: 'nordic', label: 'Nordic', long: 'Nordic / snowshoe', color: '#cdbbff', casing: 'rgba(16,8,40,0.75)' },
+  { id: 'backcountry', label: 'Backcountry', long: 'Uphill / ski-touring route', color: '#ff8a1f', casing: 'rgba(40,14,0,0.9)' },
 ];
 export const groupInfo = (g: string) => GROUPS.find((x) => x.id === g) ?? GROUPS[1];
 
 export function groupOf(p: any): Group {
+  if (p.type === 'skitour' || p.oob) return 'backcountry';
   if (p.type !== 'downhill') return 'nordic';
   switch (p.difficulty) {
     case 'novice': case 'easy': return 'green';
@@ -51,7 +53,7 @@ const LINE: ExpressionSpecification = ['==', ['geometry-type'], 'LineString'];
 const FONT_B = ['Noto Sans Bold'];
 const FONT_R = ['Noto Sans Regular'];
 
-export interface StyleData { trails: any; lifts: any; liftLabels: any; pois: any; slopeBounds: { west: number; south: number; east: number; north: number } }
+export interface StyleData { ribbons: any; trails: any; lifts: any; liftLabels: any; pois: any; slopeBounds: { west: number; south: number; east: number; north: number } }
 
 export function buildStyle(d: StyleData): StyleSpecification {
   const b = d.slopeBounds;
@@ -68,6 +70,9 @@ export function buildStyle(d: StyleData): StyleSpecification {
       contours: { type: 'geojson', data: './data/bogus-contours.geojson' },
       slope: { type: 'image', url: './data/bogus-slope-overlay.png', coordinates: [[b.west, b.north], [b.east, b.north], [b.east, b.south], [b.west, b.south]] },
       trails: { type: 'geojson', data: d.trails, attribution: 'Trails & lifts © OpenStreetMap contributors' },
+      ribbons: { type: 'geojson', data: d.ribbons },
+      mask: { type: 'geojson', data: './data/bogus-mask.geojson' },
+      boundary: { type: 'geojson', data: './data/bogus-boundary.geojson' },
       lifts: { type: 'geojson', data: d.lifts },
       liftlabels: { type: 'geojson', data: d.liftLabels },
       pois: { type: 'geojson', data: d.pois },
@@ -89,17 +94,29 @@ export function buildStyle(d: StyleData): StyleSpecification {
       { id: 'contour-index', type: 'line', source: 'contours', minzoom: 13.6, filter: ['==', ['get', 'i'], 1], layout: { 'line-join': 'round' },
         paint: { 'line-color': 'rgba(255, 240, 215, 1)', 'line-width': ['interpolate', ['linear'], ['zoom'], 13.6, 0.5, 15, 0.9, 17, 1.5], 'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.6, 0, 14.2, 0.32, 16, 0.45] } },
 
+      // tabletop focus: subdued, cooler surroundings with a feathered edge and a soft rim
+      { id: 'mask-fill', type: 'fill', source: 'mask', paint: { 'fill-color': '#0e1826', 'fill-opacity': ['min', 0.66, ['*', ['get', 'o'], 1.65]], 'fill-antialias': false } },
+      { id: 'rim-glow', type: 'line', source: 'boundary', layout: { 'line-join': 'round' }, paint: { 'line-color': '#cfe6ff', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 6, 16, 18], 'line-blur': ['interpolate', ['linear'], ['zoom'], 12, 5, 16, 14], 'line-opacity': 0.3 } },
+      { id: 'rim', type: 'line', source: 'boundary', layout: { 'line-join': 'round' }, paint: { 'line-color': 'rgba(235, 245, 255, 0.8)', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.2, 16, 2.2] } },
+      // ski runs: true-width ribbons from the cleared-corridor audit
+      { id: 'ribbon-fill', type: 'fill', source: 'ribbons', minzoom: 13.2, paint: { 'fill-color': match('color'), 'fill-antialias': true,
+        'fill-opacity': ['interpolate', ['linear'], ['zoom'], 13.2, 0, 14, ['match', ['get', 'group'], 'black', 0.2, 'double', 0.2, 0.13], 16.5, ['match', ['get', 'group'], 'black', 0.26, 'double', 0.26, 0.18]] } },
+      { id: 'ribbon-sel', type: 'fill', source: 'ribbons', filter: ['==', ['get', 'name'], '__none__'], paint: { 'fill-color': '#ffffff', 'fill-opacity': 0.22 } },
       // ski runs
       { id: 'trail-area', type: 'fill', source: 'trails', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': match('color'), 'fill-opacity': 0.16 } },
       { id: 'trail-area-edge', type: 'line', source: 'trails', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': match('color'), 'line-width': 1.2, 'line-opacity': 0.7, 'line-dasharray': [2, 2] } },
       { id: 'trail-sel-glow', type: 'line', source: 'trails', filter: ['==', ['get', 'name'], '__none__'], layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': '#ffffff', 'line-width': W(8, 12, 18, 30), 'line-blur': 6, 'line-opacity': 0.55 } },
-      { id: 'trail-casing', type: 'line', source: 'trails', filter: ['all', LINE, ['!=', ['get', 'group'], 'nordic']], layout: { 'line-cap': 'round', 'line-join': 'round' },
+      { id: 'trail-casing', type: 'line', source: 'trails', filter: ['all', LINE, ['!', ['in', ['get', 'group'], ['literal', ['nordic', 'backcountry']]]]], layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': match('casing'), 'line-width': W(2.2, 3.6, 6.6, 13), 'line-opacity': 0.92 } },
-      { id: 'trail-line', type: 'line', source: 'trails', filter: ['all', LINE, ['!', ['in', ['get', 'group'], ['literal', ['nordic', 'freeride']]]]], layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': match('color'), 'line-width': W(1, 1.9, 3.8, 8) } },
+      { id: 'trail-line', type: 'line', source: 'trails', filter: ['all', LINE, ['!', ['in', ['get', 'group'], ['literal', ['nordic', 'freeride', 'backcountry']]]]], layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': match('color'), 'line-width': W(1, 1.9, 3.2, 6) } },
       { id: 'trail-dash', type: 'line', source: 'trails', filter: ['all', LINE, ['in', ['get', 'group'], ['literal', ['nordic', 'freeride']]]], layout: { 'line-join': 'round' },
         paint: { 'line-color': match('color'), 'line-width': W(0.8, 1.4, 2.6, 5), 'line-dasharray': [2, 1.6], 'line-opacity': 0.9 } },
+      { id: 'bc-casing', type: 'line', source: 'trails', filter: ['all', LINE, ['==', ['get', 'group'], 'backcountry']], layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': 'rgba(30, 10, 0, 0.75)', 'line-width': W(2.6, 3.6, 6, 10) } },
+      { id: 'bc-line', type: 'line', source: 'trails', filter: ['all', LINE, ['==', ['get', 'group'], 'backcountry']], layout: { 'line-join': 'round' },
+        paint: { 'line-color': '#ff8a1f', 'line-width': W(1.4, 2, 3.4, 6), 'line-dasharray': [2.2, 1.4] } },
       { id: 'trail-hit', type: 'line', source: 'trails', filter: LINE, paint: { 'line-color': '#000', 'line-width': 22, 'line-opacity': 0 } },
 
       // lifts: transit-style crimson/white
@@ -126,6 +143,9 @@ export function buildStyle(d: StyleData): StyleSpecification {
           'symbol-sort-key': ['-', 0, ['get', 'length_m']], 'text-pitch-alignment': 'viewport' },
         paint: { 'text-color': '#ffffff', 'text-halo-color': 'rgba(6, 10, 18, 0.92)', 'text-halo-width': 1.5, 'text-halo-blur': 0.4,
           'text-opacity': ['interpolate', ['linear'], ['zoom'], 14.5, 0, 14.9, 1] } },
+      { id: 'bc-label', type: 'symbol', source: 'trails', minzoom: 14.2, filter: ['all', LINE, ['!=', ['get', 'name'], ''], ['==', ['get', 'group'], 'backcountry']],
+        layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': FONT_B, 'text-size': 11, 'symbol-spacing': 360, 'text-max-angle': 26, 'text-padding': 6, 'text-pitch-alignment': 'viewport' },
+        paint: { 'text-color': '#ffc58a', 'text-halo-color': 'rgba(30, 10, 0, 0.9)', 'text-halo-width': 1.4 } },
       { id: 'nordic-label', type: 'symbol', source: 'trails', minzoom: 15.5, filter: ['all', LINE, ['!=', ['get', 'name'], ''], ['==', ['get', 'group'], 'nordic']],
         layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': FONT_R, 'text-size': 11, 'symbol-spacing': 360, 'text-max-angle': 26, 'text-padding': 6, 'text-pitch-alignment': 'viewport' },
         paint: { 'text-color': '#ece6ff', 'text-halo-color': 'rgba(10, 6, 24, 0.9)', 'text-halo-width': 1.3 } },
