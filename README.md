@@ -19,11 +19,11 @@ Live: https://netjflo.github.io/bogus-basin-3d-ski/
 - **PWA:** add it to your home screen. Recently viewed tiles are cached.
 
 ## v4 terrain detail
-- **USGS 3DEP 1 m lidar** (project NV_USFSR4_D23) resampled to Terrarium tiles bundled in \`public/dem/\`: z13–15 for the wider area, plus z16 (about 1.7 m per pixel) for the resort core. A small \`bbdem://\` protocol serves those tiles and falls back to AWS Terrarium everywhere else, with bilinear upsampling. Hillshade and 3D terrain both use it.
-- **Blender 4.5 (Cycles) baked relief:** the lidar is built as a 6.6M-vertex mesh and rendered top-down in an orthographic Web Mercator view. There are two bakes: a low warm sun with cast shadows, and a sky-only ambient occlusion pass. Both are turned into multiply-style shadow/highlight overlays (\`public/data/relief-*.webp\`).
+- **USGS 3DEP 1 m lidar** (project NV_USFSR4_D23) resampled to Terrarium tiles bundled in `public/dem/`: z13–15 for the wider area, plus z16 (about 1.7 m per pixel) for the resort core. A small `bbdem://` protocol serves those tiles and falls back to AWS Terrarium everywhere else, with bilinear upsampling. Hillshade and 3D terrain both use it.
+- **Blender 4.5 (Cycles) baked relief:** the lidar is built as a 6.6M-vertex mesh and rendered top-down in an orthographic Web Mercator view. There are two bakes: a low warm sun with cast shadows, and a sky-only ambient occlusion pass. Both are turned into multiply-style shadow/highlight overlays (`public/data/relief-*.webp`).
 - **Sun slider (time of day):** moves the live hillshade direction and altitude, warms the light and sky, and crossfades the Blender sun bake.
-- **Lidar contours:** 20 ft lines, with 100 ft index lines labeled in ft (\`public/data/bogus-contours.geojson\`). They fade in from about z14.
-- Scripts to rebuild these are in \`scripts/terrain/\`: \`dem.py\`, \`bake.py\` (\`blender -b -P\`), \`overlay.py\` and \`contours.py\`.
+- **Lidar contours:** 20 ft lines, with 100 ft index lines labeled in ft (`public/data/bogus-contours.geojson`). They fade in from about z14.
+- Scripts to rebuild these are in `scripts/terrain/`: `dem.py`, `bake.py` (`blender -b -P`), `overlay.py` and `contours.py`.
 
 Data: trails and lifts © OpenStreetMap contributors (ODbL). Elevation from USGS 3DEP via AWS Terrain Tiles. Imagery © Esri, Maxar, Earthstar Geographics. This is not an official Bogus Basin product.
 
