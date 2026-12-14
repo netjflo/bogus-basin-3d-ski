@@ -7,6 +7,7 @@ import { addSession, deleteSession, loadSessions, thin, toGpx, download, type Se
 import { I, diffIcon } from './icons';
 import { buildStyle, addPillImages, GROUPS, groupOf, groupInfo, MAJOR_POIS, speedHex, type Group } from './map';
 import type { GoogleView } from './google';
+import { installDemProtocol, sunAt, fmtHour } from './demsource';
 
 const DATA = './data/';
 const GKEY = 'bb3d.googleKey';
@@ -37,6 +38,7 @@ async function boot() {
     fetch(DATA + 'bogus-slope-overlay.json').then((r) => r.json()),
   ]);
   const routes: SimRoute[] = sims.routes;
+  await installDemProtocol();
 
   // ---------------------------------------------------------------- data prep
   trails.features.forEach((f: any, i: number) => { f.id = i; f.properties.group = groupOf(f.properties); f.properties.name = f.properties.name || ''; });
@@ -137,7 +139,25 @@ async function boot() {
   }
   const vis = (ids: string[], on: boolean) => ids.forEach((id) => map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'));
   $<HTMLInputElement>('lLifts').onchange = (e) => vis(['lift-casing', 'lift-line', 'lift-tower', 'lift-hit', 'lift-label'], (e.target as HTMLInputElement).checked);
-  $<HTMLInputElement>('lLabels').onchange = (e) => vis(['trail-label', 'nordic-label', 'lift-label', 'poi-minor', 'poi-major'], (e.target as HTMLInputElement).checked);
+  $<HTMLInputElement>('lLabels').onchange = (e) => vis(['trail-label', 'nordic-label', 'lift-label', 'poi-minor', 'poi-major', 'contour-label'], (e.target as HTMLInputElement).checked);
+  const applySun = (t: number) => {
+    const S = sunAt(t);
+    map.setPaintProperty('hillshade', 'hillshade-illumination-direction', S.az);
+    try { map.setPaintProperty('hillshade', 'hillshade-illumination-altitude', S.alt); } catch { /* older styles */ }
+    map.setPaintProperty('hillshade', 'hillshade-highlight-color', S.highlight);
+    map.setPaintProperty('hillshade', 'hillshade-shadow-color', S.shadow);
+    map.setPaintProperty('hillshade', 'hillshade-accent-color', S.accent);
+    map.setPaintProperty('hillshade', 'hillshade-exaggeration', 0.46 + 0.2 * S.warm);
+    // the Blender sun bake is lit from 220 deg; fade it out as the live sun swings away, keep the sky/AO bake
+    const d = Math.abs(((S.az - 220 + 540) % 360) - 180);
+    map.setPaintProperty('relief-sun', 'raster-opacity', Math.max(0, 1 - d / 75) * 0.9);
+    map.setPaintProperty('relief-ao', 'raster-opacity', 0.85 + 0.15 * Math.min(1, d / 75));
+    map.setSky({ 'sky-color': S.sky, 'horizon-color': S.horizon, 'fog-color': S.fog, 'sky-horizon-blend': 0.55, 'horizon-fog-blend': 0.65, 'fog-ground-blend': 0.18, 'atmosphere-blend': 0 } as any);
+    $('lSunOut').textContent = fmtHour(t);
+  };
+  $<HTMLInputElement>('lSun').oninput = (e) => applySun(+(e.target as HTMLInputElement).value);
+  $<HTMLInputElement>('lRelief').onchange = (e) => vis(['relief-ao', 'relief-sun'], (e.target as HTMLInputElement).checked);
+  $<HTMLInputElement>('lContour').onchange = (e) => vis(['contour-minor', 'contour-index', 'contour-label'], (e.target as HTMLInputElement).checked);
   $<HTMLInputElement>('lHill').onchange = (e) => vis(['hillshade'], (e.target as HTMLInputElement).checked);
   $<HTMLInputElement>('lExag').oninput = (e) => { const v = +(e.target as HTMLInputElement).value; map.setTerrain({ source: 'dem', exaggeration: v }); $('lExagOut').textContent = v.toFixed(2) + '×'; };
   $<HTMLInputElement>('lSlopeOp').oninput = (e) => { const v = +(e.target as HTMLInputElement).value; map.setPaintProperty('slope', 'raster-opacity', v); $('lSlopeOpOut').textContent = Math.round(v * 100) + '%'; };
@@ -359,7 +379,7 @@ async function boot() {
 
   // ---------------------------------------------------------------- go
   map.once('load', () => {
-    addPillImages(map); applyGroups(); document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'); syncChrome(); syncDock();
+    addPillImages(map); applyGroups(); applySun(+$<HTMLInputElement>('lSun').value); document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'); syncChrome(); syncDock();
     VIEWS[0].go();
     let done = false; const finish = () => { if (done) return; done = true; $('loading').classList.add('done'); document.body.classList.add('ready'); };
     map.once('idle', finish); window.setTimeout(finish, 9000);

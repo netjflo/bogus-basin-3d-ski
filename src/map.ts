@@ -61,8 +61,11 @@ export function buildStyle(d: StyleData): StyleSpecification {
     sources: {
       sat: { type: 'raster', tiles: [ESRI], tileSize: 256, maxzoom: 19, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics' },
       topo: { type: 'raster', tiles: [USGS_TOPO], tileSize: 256, maxzoom: 16, attribution: 'USGS The National Map' },
-      dem: { type: 'raster-dem', tiles: [TERRARIUM], tileSize: 256, maxzoom: 15, encoding: 'terrarium', attribution: 'Elevation USGS 3DEP via AWS Terrain Tiles' },
-      hs: { type: 'raster-dem', tiles: [TERRARIUM], tileSize: 256, maxzoom: 15, encoding: 'terrarium' },
+      dem: { type: 'raster-dem', tiles: ['bbdem://{z}/{x}/{y}'], tileSize: 256, maxzoom: 16, encoding: 'terrarium', attribution: 'Elevation USGS 3DEP 1 m lidar + AWS Terrain Tiles' },
+      hs: { type: 'raster-dem', tiles: ['bbdem://{z}/{x}/{y}'], tileSize: 256, maxzoom: 16, encoding: 'terrarium' },
+      'relief-ao': { type: 'image', url: './data/relief-ao.webp', coordinates: [[b.west, b.north], [b.east, b.north], [b.east, b.south], [b.west, b.south]] },
+      'relief-sun': { type: 'image', url: './data/relief-sun.webp', coordinates: [[b.west, b.north], [b.east, b.north], [b.east, b.south], [b.west, b.south]] },
+      contours: { type: 'geojson', data: './data/bogus-contours.geojson' },
       slope: { type: 'image', url: './data/bogus-slope-overlay.png', coordinates: [[b.west, b.north], [b.east, b.north], [b.east, b.south], [b.west, b.south]] },
       trails: { type: 'geojson', data: d.trails, attribution: 'Trails & lifts © OpenStreetMap contributors' },
       lifts: { type: 'geojson', data: d.lifts },
@@ -73,12 +76,18 @@ export function buildStyle(d: StyleData): StyleSpecification {
     },
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': '#18202b' } },
-      { id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-saturation': 0.1, 'raster-contrast': 0.12, 'raster-brightness-min': 0.02, 'raster-fade-duration': 250 } },
+      { id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-saturation': 0.12, 'raster-contrast': 0.18, 'raster-brightness-min': 0.02, 'raster-fade-duration': 250 } },
       { id: 'topo', type: 'raster', source: 'topo', layout: { visibility: 'none' }, paint: { 'raster-fade-duration': 250 } },
+      { id: 'relief-ao', type: 'raster', source: 'relief-ao', paint: { 'raster-opacity': 0.8, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } },
+      { id: 'relief-sun', type: 'raster', source: 'relief-sun', paint: { 'raster-opacity': 0.75, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } },
       { id: 'hillshade', type: 'hillshade', source: 'hs', paint: {
-        'hillshade-exaggeration': 0.45, 'hillshade-illumination-direction': 300, 'hillshade-illumination-anchor': 'map',
+        'hillshade-exaggeration': 0.4, 'hillshade-illumination-direction': 220, 'hillshade-illumination-anchor': 'map',
         'hillshade-shadow-color': 'rgba(10, 24, 52, 0.85)', 'hillshade-highlight-color': 'rgba(255, 238, 205, 0.55)', 'hillshade-accent-color': 'rgba(18, 30, 48, 0.6)' } },
       { id: 'slope', type: 'raster', source: 'slope', layout: { visibility: 'none' }, paint: { 'raster-opacity': 0.58, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } },
+      { id: 'contour-minor', type: 'line', source: 'contours', minzoom: 14.4, filter: ['==', ['get', 'i'], 0], layout: { 'line-join': 'round' },
+        paint: { 'line-color': 'rgba(255, 248, 235, 0.9)', 'line-width': ['interpolate', ['linear'], ['zoom'], 14.4, 0.35, 17, 0.8], 'line-opacity': ['interpolate', ['linear'], ['zoom'], 14.4, 0, 15.2, 0.2, 17, 0.28] } },
+      { id: 'contour-index', type: 'line', source: 'contours', minzoom: 13.6, filter: ['==', ['get', 'i'], 1], layout: { 'line-join': 'round' },
+        paint: { 'line-color': 'rgba(255, 240, 215, 1)', 'line-width': ['interpolate', ['linear'], ['zoom'], 13.6, 0.5, 15, 0.9, 17, 1.5], 'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.6, 0, 14.2, 0.32, 16, 0.45] } },
 
       // ski runs
       { id: 'trail-area', type: 'fill', source: 'trails', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': match('color'), 'fill-opacity': 0.16 } },
@@ -108,6 +117,9 @@ export function buildStyle(d: StyleData): StyleSpecification {
       { id: 'replay-core', type: 'line', source: 'replay', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': speedColor, 'line-width': W(2.4, 3.4, 5.5, 9) } },
 
       // labels: native collision-free symbols, occluded by terrain
+      { id: 'contour-label', type: 'symbol', source: 'contours', minzoom: 15.2, filter: ['==', ['get', 'i'], 1],
+        layout: { 'symbol-placement': 'line', 'text-field': ['concat', ['to-string', ['get', 'e']], ' ft'], 'text-font': FONT_R, 'text-size': 9.5, 'symbol-spacing': 420, 'text-max-angle': 25, 'text-padding': 12, 'text-pitch-alignment': 'viewport', 'symbol-sort-key': 100 },
+        paint: { 'text-color': 'rgba(255, 244, 225, 0.85)', 'text-halo-color': 'rgba(20, 16, 10, 0.75)', 'text-halo-width': 1.1 } },
       { id: 'trail-label', type: 'symbol', source: 'trails', minzoom: 14.5, filter: ['all', LINE, ['!=', ['get', 'name'], ''], ['!=', ['get', 'group'], 'nordic']],
         layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': FONT_B, 'text-size': ['interpolate', ['linear'], ['zoom'], 14.5, 10.5, 17, 13.5],
           'text-letter-spacing': 0.03, 'symbol-spacing': 320, 'text-max-angle': 26, 'text-padding': 6, 'text-allow-overlap': false, 'text-keep-upright': true,
@@ -131,7 +143,7 @@ export function buildStyle(d: StyleData): StyleSpecification {
           'text-padding': 10, 'symbol-sort-key': 0, 'text-pitch-alignment': 'viewport', 'icon-pitch-alignment': 'viewport' },
         paint: { 'text-color': '#ffffff' } },
     ],
-    terrain: { source: 'dem', exaggeration: 1.35 },
+    terrain: { source: 'dem', exaggeration: 1.3 },
     sky: {
       'sky-color': '#3d7fd6', 'horizon-color': '#d8e6f4', 'fog-color': '#c9d8e8',
       'sky-horizon-blend': 0.55, 'horizon-fog-blend': 0.65, 'fog-ground-blend': 0.18,
