@@ -8,12 +8,12 @@ export const GLYPHS = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.p
 
 export type Group = 'green' | 'blue' | 'black' | 'double' | 'freeride' | 'nordic' | 'backcountry';
 export const GROUPS: { id: Group; label: string; long: string; color: string; casing: string }[] = [
-  { id: 'green', label: 'Green', long: 'Beginner', color: '#17d17f', casing: 'rgba(2,28,16,0.9)' },
-  { id: 'blue', label: 'Blue', long: 'Intermediate', color: '#2f8dff', casing: 'rgba(2,16,40,0.9)' },
-  { id: 'black', label: 'Black', long: 'Advanced', color: '#0c0e13', casing: '#f4f6fa' },
-  { id: 'double', label: 'Double Black', long: 'Expert', color: '#0c0e13', casing: '#ff2d55' },
-  { id: 'freeride', label: 'Park / Off-piste', long: 'Terrain park / freeride', color: '#ffb22e', casing: 'rgba(40,22,0,0.85)' },
-  { id: 'nordic', label: 'Nordic', long: 'Nordic / snowshoe', color: '#cdbbff', casing: 'rgba(16,8,40,0.75)' },
+  { id: 'green', label: 'Green', long: 'Beginner', color: '#38c47e', casing: 'rgba(4,22,14,0.72)' },
+  { id: 'blue', label: 'Blue', long: 'Intermediate', color: '#4690ec', casing: 'rgba(3,14,34,0.72)' },
+  { id: 'black', label: 'Black', long: 'Advanced', color: '#14161b', casing: 'rgba(246,248,252,0.92)' },
+  { id: 'double', label: 'Double Black', long: 'Expert', color: '#14161b', casing: 'rgba(240,72,98,0.92)' },
+  { id: 'freeride', label: 'Park / Off-piste', long: 'Terrain park / freeride', color: '#e9a83c', casing: 'rgba(36,20,0,0.7)' },
+  { id: 'nordic', label: 'Nordic', long: 'Nordic / snowshoe', color: '#c6b8f2', casing: 'rgba(16,8,40,0.55)' },
   { id: 'backcountry', label: 'Backcountry', long: 'Uphill / ski-touring route', color: '#ff8a1f', casing: 'rgba(40,14,0,0.9)' },
 ];
 export const groupInfo = (g: string) => GROUPS.find((x) => x.id === g) ?? GROUPS[1];
@@ -46,6 +46,32 @@ export function speedHex(mph: number): string {
   return s[s.length - 1][1];
 }
 
+// Line widths in screen px at zoom 12/14/16/18, linear between stops. MapLibre draws a line at its full px width when the
+// camera looks straight down, but foreshortens it on a tilted view, so the same numbers look fat top-down. applyLineScale()
+// multiplies these by a pitch factor (MapLibre has no ['pitch'] expression), keeping lines slender at every angle.
+export const LINE_WIDTHS: Record<string, [number, number, number, number]> = {
+  'trail-casing': [2.3, 3.0, 4.0, 5.4], 'trail-line': [1.2, 1.8, 2.6, 3.6], 'trail-dash': [0.8, 1.2, 1.8, 2.6],
+  'trail-sel-glow': [5, 7, 11, 16], 'trail-area-edge': [0.6, 0.8, 1.1, 1.5],
+  'bc-casing': [2.4, 3.1, 4.0, 5.2], 'bc-line': [1.2, 1.7, 2.4, 3.2],
+  'lift-sel-glow': [5, 7, 11, 16], 'lift-casing': [2.0, 2.6, 3.4, 4.6], 'lift-line': [0.9, 1.2, 1.7, 2.3],
+};
+// black / double-black runs get a slightly wider light hairline casing so a dark core stays legible on dark forest
+const BLACK_EXTRA: Record<string, number> = { 'trail-casing': 0.8 };
+export const Wk = (w: [number, number, number, number], k = 1, id = ''): ExpressionSpecification => {
+  const x = BLACK_EXTRA[id];
+  const v = (n: number) => (x ? ['+', n * k, ['match', ['get', 'group'], ['black', 'double'], x * k, 0]] : n * k);
+  return ['interpolate', ['linear'], ['zoom'], 12, v(w[0]), 14, v(w[1]), 16, v(w[2]), 18, v(w[3])] as unknown as ExpressionSpecification;
+};
+const LW = (id: string) => Wk(LINE_WIDTHS[id], 1, id);
+/** pitch 0 -> 0.9, pitch >= 60 -> 1 (smoothstep) */
+export const pitchK = (pitch: number) => { const t = Math.min(1, Math.max(0, pitch / 60)); return 0.9 + 0.1 * t * t * (3 - 2 * t); };
+export function applyLineScale(map: MLMap, pitch: number) {
+  const k = pitchK(pitch);
+  for (const id of Object.keys(LINE_WIDTHS)) if (map.getLayer(id)) map.setPaintProperty(id, 'line-width', Wk(LINE_WIDTHS[id], k, id));
+  // true-width ribbons read as blobs from straight above: keep them a faint snow-tint, fainter top-down
+  const t = Math.min(1, pitch / 50);
+  if (map.getLayer('ribbon-fill')) map.setPaintProperty('ribbon-fill', 'fill-opacity', ['interpolate', ['linear'], ['zoom'], 14, 0, 15, 0.05 + 0.03 * t, 17, 0.07 + 0.04 * t]);
+}
 const W = (a: number, b: number, c: number, d: number): ExpressionSpecification => ['interpolate', ['exponential', 1.6], ['zoom'], 12, a, 14, b, 16, c, 18.5, d];
 export const MAJOR_POIS = ['Shafer Butte', 'Deer Point', 'Pioneer Lodge', 'J. R. Simplot Lodge', 'Frontier Point Nordic Lodge'];
 const EMPTY: any = { type: 'FeatureCollection', features: [] };
@@ -96,35 +122,37 @@ export function buildStyle(d: StyleData): StyleSpecification {
 
       // tabletop focus: subdued, cooler surroundings with a feathered edge and a soft rim
       { id: 'mask-fill', type: 'fill', source: 'mask', paint: { 'fill-color': '#0e1826', 'fill-opacity': ['min', 0.66, ['*', ['get', 'o'], 1.65]], 'fill-antialias': false } },
-      { id: 'rim-glow', type: 'line', source: 'boundary', layout: { 'line-join': 'round' }, paint: { 'line-color': '#cfe6ff', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 6, 16, 18], 'line-blur': ['interpolate', ['linear'], ['zoom'], 12, 5, 16, 14], 'line-opacity': 0.3 } },
-      { id: 'rim', type: 'line', source: 'boundary', layout: { 'line-join': 'round' }, paint: { 'line-color': 'rgba(235, 245, 255, 0.8)', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.2, 16, 2.2] } },
+      { id: 'rim-glow', type: 'line', source: 'boundary', layout: { 'line-join': 'round' }, paint: { 'line-color': '#cfe6ff', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 6, 16, 18], 'line-blur': ['interpolate', ['linear'], ['zoom'], 12, 5, 16, 14], 'line-opacity': 0.2 } },
+      { id: 'rim', type: 'line', source: 'boundary', layout: { 'line-join': 'round' }, paint: { 'line-color': 'rgba(225, 238, 255, 0.5)', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1, 16, 1.6] } },
       // ski runs: true-width ribbons from the cleared-corridor audit
-      { id: 'ribbon-fill', type: 'fill', source: 'ribbons', minzoom: 13.2, paint: { 'fill-color': match('color'), 'fill-antialias': true,
-        'fill-opacity': ['interpolate', ['linear'], ['zoom'], 13.2, 0, 14, ['match', ['get', 'group'], 'black', 0.2, 'double', 0.2, 0.13], 16.5, ['match', ['get', 'group'], 'black', 0.26, 'double', 0.26, 0.18]] } },
-      { id: 'ribbon-sel', type: 'fill', source: 'ribbons', filter: ['==', ['get', 'name'], '__none__'], paint: { 'fill-color': '#ffffff', 'fill-opacity': 0.22 } },
+      { id: 'ribbon-fill', type: 'fill', source: 'ribbons', minzoom: 14, paint: { 'fill-color': '#eef4ff', 'fill-antialias': false,
+        'fill-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0, 15, 0.08, 17, 0.11] } },
+      { id: 'ribbon-sel', type: 'fill', source: 'ribbons', filter: ['==', ['get', 'name'], '__none__'], paint: { 'fill-color': '#ffffff', 'fill-opacity': 0.16 } },
       // ski runs
       { id: 'trail-area', type: 'fill', source: 'trails', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': match('color'), 'fill-opacity': 0.16 } },
-      { id: 'trail-area-edge', type: 'line', source: 'trails', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': match('color'), 'line-width': 1.2, 'line-opacity': 0.7, 'line-dasharray': [2, 2] } },
+      { id: 'trail-area-edge', type: 'line', source: 'trails', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': match('color'), 'line-width': LW('trail-area-edge'), 'line-opacity': 0.6, 'line-dasharray': [2, 2] } },
       { id: 'trail-sel-glow', type: 'line', source: 'trails', filter: ['==', ['get', 'name'], '__none__'], layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': '#ffffff', 'line-width': W(8, 12, 18, 30), 'line-blur': 6, 'line-opacity': 0.55 } },
+        paint: { 'line-color': '#ffffff', 'line-width': LW('trail-sel-glow'), 'line-blur': 5, 'line-opacity': 0.5 } },
       { id: 'trail-casing', type: 'line', source: 'trails', filter: ['all', LINE, ['!', ['in', ['get', 'group'], ['literal', ['nordic', 'backcountry']]]]], layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': match('casing'), 'line-width': W(2.2, 3.6, 6.6, 13), 'line-opacity': 0.92 } },
+        paint: { 'line-color': match('casing'), 'line-width': LW('trail-casing'), 'line-blur': 0.6,
+        // the light hairline on black runs is quieter when zoomed out, so whole-mountain views don't read as white wires
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 13, ['match', ['get', 'group'], ['black', 'double'], 0.5, 1], 15.5, ['match', ['get', 'group'], ['black', 'double'], 0.85, 1]] } },
       { id: 'trail-line', type: 'line', source: 'trails', filter: ['all', LINE, ['!', ['in', ['get', 'group'], ['literal', ['nordic', 'freeride', 'backcountry']]]]], layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': match('color'), 'line-width': W(1, 1.9, 3.2, 6) } },
+        paint: { 'line-color': match('color'), 'line-width': LW('trail-line'), 'line-blur': 0.3, 'line-opacity': 0.96 } },
       { id: 'trail-dash', type: 'line', source: 'trails', filter: ['all', LINE, ['in', ['get', 'group'], ['literal', ['nordic', 'freeride']]]], layout: { 'line-join': 'round' },
-        paint: { 'line-color': match('color'), 'line-width': W(0.8, 1.4, 2.6, 5), 'line-dasharray': [2, 1.6], 'line-opacity': 0.9 } },
+        paint: { 'line-color': match('color'), 'line-width': LW('trail-dash'), 'line-dasharray': [2.4, 1.8], 'line-opacity': 0.85 } },
       { id: 'bc-casing', type: 'line', source: 'trails', filter: ['all', LINE, ['==', ['get', 'group'], 'backcountry']], layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: { 'line-color': 'rgba(30, 10, 0, 0.75)', 'line-width': W(2.6, 3.6, 6, 10) } },
+        paint: { 'line-color': 'rgba(30, 10, 0, 0.6)', 'line-width': LW('bc-casing'), 'line-blur': 0.6 } },
       { id: 'bc-line', type: 'line', source: 'trails', filter: ['all', LINE, ['==', ['get', 'group'], 'backcountry']], layout: { 'line-join': 'round' },
-        paint: { 'line-color': '#ff8a1f', 'line-width': W(1.4, 2, 3.4, 6), 'line-dasharray': [2.2, 1.4] } },
+        paint: { 'line-color': '#ff8a1f', 'line-width': LW('bc-line'), 'line-dasharray': [2.6, 1.6] } },
       { id: 'trail-hit', type: 'line', source: 'trails', filter: LINE, paint: { 'line-color': '#000', 'line-width': 22, 'line-opacity': 0 } },
 
       // lifts: transit-style crimson/white
-      { id: 'lift-sel-glow', type: 'line', source: 'lifts', filter: ['==', ['get', 'name'], '__none__'], paint: { 'line-color': '#ffffff', 'line-width': W(8, 12, 18, 28), 'line-blur': 6, 'line-opacity': 0.55 } },
-      { id: 'lift-casing', type: 'line', source: 'lifts', filter: LINE, layout: { 'line-cap': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': W(2.4, 3.6, 6, 10), 'line-opacity': 0.95 } },
-      { id: 'lift-line', type: 'line', source: 'lifts', filter: LINE, layout: { 'line-cap': 'round' }, paint: { 'line-color': '#ff2d55', 'line-width': W(1.1, 1.8, 3.2, 5.5) } },
+      { id: 'lift-sel-glow', type: 'line', source: 'lifts', filter: ['==', ['get', 'name'], '__none__'], paint: { 'line-color': '#ffffff', 'line-width': LW('lift-sel-glow'), 'line-blur': 5, 'line-opacity': 0.5 } },
+      { id: 'lift-casing', type: 'line', source: 'lifts', filter: LINE, layout: { 'line-cap': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': LW('lift-casing'), 'line-opacity': 0.82, 'line-blur': 0.4 } },
+      { id: 'lift-line', type: 'line', source: 'lifts', filter: LINE, layout: { 'line-cap': 'round' }, paint: { 'line-color': '#e8334f', 'line-width': LW('lift-line') } },
       { id: 'lift-tower', type: 'circle', source: 'lifts', minzoom: 14.6, filter: ['==', ['get', 'type'], 'pylon'],
-        paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.6, 1.6, 18, 4], 'circle-color': '#ffffff', 'circle-stroke-color': '#ff2d55', 'circle-stroke-width': 1.2, 'circle-pitch-alignment': 'map' } },
+        paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.6, 1.1, 18, 2.6], 'circle-color': '#ffffff', 'circle-stroke-color': '#e8334f', 'circle-stroke-width': 0.9, 'circle-pitch-alignment': 'map' } },
       { id: 'lift-hit', type: 'line', source: 'lifts', filter: LINE, paint: { 'line-color': '#000', 'line-width': 22, 'line-opacity': 0 } },
 
       // recorded / replayed tracks

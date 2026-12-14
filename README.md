@@ -36,3 +36,10 @@ Data: trails and lifts © OpenStreetMap contributors (ODbL). Elevation from USGS
 - **Names and difficulties cross-checked** against the official Bogus Basin trail list.
 - **Backcountry / uphill routes** come from OpenStreetMap piste:type=skitour and are drawn as dashed orange lines with an out-of-bounds warning. Bogus Basin currently prohibits uphill traffic.
 - The v4 state is kept on branch \`v4-backup\` and tag \`v4\`.
+
+## v6: trail line cartography
+- Line widths are set in screen pixels per zoom (12/14/16/18), interpolated linearly, and scaled by the camera tilt. MapLibre has no ['pitch'] expression, so applyLineScale() updates them in JS: top-down views use 90% of the width, and 60 degrees or more of tilt uses 100%. Lines no longer swell when you look straight down or zoom in close.
+- The difficulty colours are slightly desaturated, and their casings are thin and semi-transparent, so the lines sit into the satellite imagery. Black and double-black runs get a light hairline that is quieter when zoomed out.
+- The run-width ribbons are now a faint neutral snow tint that only appears from zoom 14 up, and fades further when looking straight down. They no longer cast a coloured halo.
+- Lifts are a thinner crimson line with a soft white casing and smaller towers. The tabletop rim is quieter. The glow appears only on the selected run.
+- v5 is kept on branch v5-backup and tag v5.

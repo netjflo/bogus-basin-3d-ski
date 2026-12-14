@@ -5,7 +5,7 @@ import { Dem, M2FT, MPS2MPH, haversine, bearing as brg, compass8 } from './dem';
 import { Gps, Recorder, Simulator, type Fix, type SimRoute } from './tracker';
 import { addSession, deleteSession, loadSessions, thin, toGpx, download, type Session, type TrackPoint } from './storage';
 import { I, diffIcon } from './icons';
-import { buildStyle, addPillImages, GROUPS, groupOf, groupInfo, MAJOR_POIS, speedHex, type Group } from './map';
+import { buildStyle, addPillImages, GROUPS, groupOf, groupInfo, MAJOR_POIS, speedHex, type Group, applyLineScale, pitchK } from './map';
 import type { GoogleView } from './google';
 import { installDemProtocol, sunAt, fmtHour } from './demsource';
 
@@ -96,6 +96,10 @@ async function boot() {
     $('tPitch').textContent = map.getPitch() > 8 ? '2D' : '3D';
   };
   map.on('move', syncChrome);
+  // keep line weights consistent across camera tilt (see LINE_WIDTHS in map.ts)
+  let lastK = -1;
+  const relines = () => { const k = Math.round(pitchK(map.getPitch()) * 40) / 40; if (k !== lastK) { lastK = k; applyLineScale(map, map.getPitch()); } };
+  map.on('pitch', relines); map.on('load', relines); map.on('style.load', relines);
   $('tCompass').onclick = () => map.easeTo({ bearing: 0, duration: 700 });
   $('tTable').innerHTML = I.cube;
   $('tTable').onclick = () => { stopFollow(); hideCard(); VIEWS[0].go(); };
