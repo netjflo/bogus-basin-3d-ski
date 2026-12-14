@@ -5,11 +5,12 @@ import { Dem, M2FT, MPS2MPH, haversine, bearing as brg, compass8 } from './dem';
 import { Gps, Recorder, Simulator, type Fix, type SimRoute } from './tracker';
 import { addSession, deleteSession, loadSessions, thin, toGpx, download, type Session, type TrackPoint } from './storage';
 import { I, diffIcon } from './icons';
-import { buildStyle, addPillImages, GROUPS, groupOf, groupInfo, MAJOR_POIS, speedHex, type Group, applyLineScale, pitchK } from './map';
+import { buildStyle, addMarkerImages, GROUPS, groupOf, groupInfo, MAJOR_POIS, speedHex, type Group, applyLineScale, pitchK } from './map';
 import type { GoogleView } from './google';
 import { installDemProtocol, sunAt, fmtHour } from './demsource';
 import { installV8, type CardAct } from './features';
 import { installSheetDrag } from './sheet';
+import { playIntro, introDue, introStart, introDisabled, setIntroDisabled } from './intro';
 
 const DATA = './data/';
 const GKEY = 'bb3d.googleKey';
@@ -20,6 +21,10 @@ const n0 = (v: number) => Math.round(v).toLocaleString('en-US');
 let toastT = 0;
 const toast = (m: string, ms = 2800) => { const t = $('toast'); t.textContent = m; t.classList.remove('hidden'); clearTimeout(toastT); toastT = window.setTimeout(() => t.classList.add('hidden'), ms); };
 const EMPTY: any = { type: 'FeatureCollection', features: [] };
+const LODGE_LABEL: Record<string, string> = { 'J. R. Simplot Lodge': 'Simplot Lodge', 'Frontier Point Nordic Lodge': 'Frontier Point' };
+let lastTap = { x: innerWidth / 2, y: innerHeight / 2 };
+const haptic = (ms = 8) => { try { if ('vibrate' in navigator && matchMedia('(pointer: coarse)').matches) navigator.vibrate(ms); } catch { /* unsupported */ } };
+document.addEventListener('pointerdown', (e) => { const b = (e.target as HTMLElement).closest('button, .chip, .mem, label.tgl'); if (b) haptic(b.classList.contains('rec') ? 14 : 7); }, { passive: true, capture: true });
 const angDiff = (a: number, b: number) => ((b - a + 540) % 360) - 180;
 
 function lineMid(coords: number[][]): [number, number] {
@@ -48,11 +53,19 @@ async function boot() {
   trails.features.forEach((f: any, i: number) => { f.id = i; f.properties.group = groupOf(f.properties); f.properties.name = f.properties.name || ''; });
   lifts.features.forEach((f: any, i: number) => { f.id = i; });
   const liftLines = lifts.features.filter((f: any) => f.geometry.type === 'LineString');
-  const liftLabels = { type: 'FeatureCollection', features: liftLines.map((f: any) => ({ type: 'Feature', properties: { name: f.properties.name, type: f.properties.type,
-    short: String(f.properties.name).replace(/\s*Chair\s*/i, ' ').replace(/\s+#\d+$/, '').replace(/\s+/g, ' ').trim() }, geometry: { type: 'Point', coordinates: lineMid(f.geometry.coordinates) } })) };
+  // v9: lift names sit along the lift line when the view is flat, and at the top terminal when tilted.
+  const shortLiftName = (n: string) => String(n).replace(/\s*Chair\s*/i, ' ').replace(/\s+#\d+$/, '').replace(/\s+/g, ' ').trim();
+  const ends = (f: any) => { const c = f.geometry.coordinates; const a = c[0], z = c[c.length - 1]; return (a[2] ?? 0) <= (z[2] ?? 0) ? { base: a, top: z } : { base: z, top: a }; };
+  const liftLabels = { type: 'FeatureCollection', features: [
+    ...liftLines.map((f: any) => ({ type: 'Feature', properties: { name: f.properties.name, type: f.properties.type, short: shortLiftName(f.properties.name), kind: 'line' }, geometry: f.geometry })),
+    ...liftLines.flatMap((f: any) => { const e = ends(f); return [
+      { type: 'Feature', properties: { name: f.properties.name, type: f.properties.type, short: shortLiftName(f.properties.name), kind: 'top' }, geometry: { type: 'Point', coordinates: e.top } },
+      { type: 'Feature', properties: { name: f.properties.name, type: f.properties.type, short: shortLiftName(f.properties.name), kind: 'base' }, geometry: { type: 'Point', coordinates: e.base } }]; }),
+  ] };
+  const liftLinesFC = { type: 'FeatureCollection', features: liftLines };
   const seen = new Set<string>();
   pois.features = pois.features.filter((f: any) => { const k = f.properties.name; if (seen.has(k)) return false; seen.add(k); return true; });
-  pois.features.forEach((f: any) => { const p = f.properties; p.label = p.name.replace('J. R. Simplot Lodge', 'Simplot Lodge').replace('Frontier Point Nordic Lodge', 'Frontier Point'); p.elevTxt = p.kind === 'peak' && p.elev_ft ? '  ' + n0(p.elev_ft) + ' ft' : ''; });
+  pois.features.forEach((f: any) => { const p = f.properties; p.label = p.name.replace('J. R. Simplot Lodge', 'Simplot Lodge').replace('Frontier Point Nordic Lodge', 'Frontier Point'); p.elevTxt = p.kind === 'peak' && p.elev_ft ? n0(p.elev_ft) + ' ft' : ''; });
 
   // dominant fall-line of the front side -> camera looks uphill at it
   let gx = 0, gy = 0;
@@ -66,14 +79,17 @@ async function boot() {
   const frontC = (() => { const ps = ['Shafer Butte', 'Deer Point', 'J. R. Simplot Lodge', 'Pioneer Lodge'].map((n) => pois.features.find((x: any) => x.properties.name === n)?.geometry.coordinates).filter(Boolean); return [ps.reduce((a: number, c: number[]) => a + c[0], 0) / ps.length, ps.reduce((a: number, c: number[]) => a + c[1], 0) / ps.length] as [number, number]; })();
 
   // ---------------------------------------------------------------- map
+  const homeView = (): any => ({ center: mobile() ? [-116.0915, 43.7672] : frontC, offset: mobile() ? [0, 10] : [0, 20], zoom: mobile() ? 12.42 : 13.85, pitch: 63, bearing: VIEW_BEARING });
+  const willIntro = introDue() && !new URLSearchParams(location.search).has('nointro');
+  let introStarted = false;
   const map = new maplibregl.Map({
     container: 'map',
-    style: buildStyle({ ribbons, trails, lifts, liftLabels, pois, slopeBounds: slopeMeta.bounds }),
-    center: bb.getCenter(), zoom: mobile() ? 13.4 : 13.9, pitch: 62, bearing: VIEW_BEARING, maxPitch: 85, minZoom: 11.3, maxZoom: 18.5, maxBounds: [[-116.24, 43.69], [-115.94, 43.85]],
+    style: buildStyle({ ribbons, trails, lifts, liftLabels, liftLines: liftLinesFC, pois, slopeBounds: slopeMeta.bounds }),
+    ...(willIntro ? introStart(homeView()) : { center: bb.getCenter(), zoom: mobile() ? 13.4 : 13.9, pitch: 62, bearing: VIEW_BEARING }), maxPitch: 85, minZoom: 11.3, maxZoom: 18.5, maxBounds: [[-116.24, 43.69], [-115.94, 43.85]],
     attributionControl: false, canvasContextAttributes: { antialias: true }, fadeDuration: 220, dragRotate: true, pitchWithRotate: true, touchPitch: true,
   } as any);
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
-  map.on('styleimagemissing', (e: any) => addPillImages(map, e.id));
+  map.on('styleimagemissing', (e: any) => addMarkerImages(map, e.id));
   (window as any).bb3d = { map, dem };
   let v8: Awaited<ReturnType<typeof installV8>> | null = null;
 
@@ -103,7 +119,17 @@ async function boot() {
   // keep line weights consistent across camera tilt (see LINE_WIDTHS in map.ts)
   let lastK = -1;
   const relines = () => { const k = Math.round(pitchK(map.getPitch()) * 40) / 40; if (k !== lastK) { lastK = k; applyLineScale(map, map.getPitch()); } };
-  map.on('pitch', relines); map.on('load', relines); map.on('style.load', relines);
+  map.on('pitch', relines);
+  // v9: lift names follow the lift line in flat views and move to the top terminal when the view is tilted
+  let liftMode = '';
+  const liftLabelMode = () => {
+    const m = map.getPitch() >= 35 ? 'top' : 'line'; if (m === liftMode || !map.getLayer('lift-label-top')) return; liftMode = m;
+    const on = $<HTMLInputElement>('lLabels').checked;
+    map.setLayoutProperty('lift-label', 'visibility', on && m === 'line' ? 'visible' : 'none');
+    map.setLayoutProperty('lift-label-top', 'visibility', on && m === 'top' ? 'visible' : 'none');
+  };
+  map.on('pitch', liftLabelMode); map.on('load', liftLabelMode); map.on('style.load', liftLabelMode);
+  $<HTMLInputElement>('lLabels').addEventListener('change', () => { liftMode = ''; liftLabelMode(); }); map.on('load', relines); map.on('style.load', relines);
   $('tCompass').onclick = () => map.easeTo({ bearing: 0, duration: 700 });
   $('tTable').innerHTML = I.cube;
   $('tTable').onclick = () => { stopFollow(); hideCard(); VIEWS[0].go(); };
@@ -156,7 +182,7 @@ async function boot() {
   }
   const vis = (ids: string[], on: boolean) => ids.forEach((id) => map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'));
   $<HTMLInputElement>('lLifts').onchange = (e) => vis(['lift-casing', 'lift-line', 'lift-tower', 'lift-hit', 'lift-label'], (e.target as HTMLInputElement).checked);
-  $<HTMLInputElement>('lLabels').onchange = (e) => vis(['trail-label', 'nordic-label', 'lift-label', 'poi-minor', 'poi-major', 'contour-label'], (e.target as HTMLInputElement).checked);
+  $<HTMLInputElement>('lLabels').onchange = (e) => vis(['trail-label', 'nordic-label', 'lift-label', 'lift-label-top', 'lift-terminal', 'poi-minor', 'poi-major', 'contour-label'], (e.target as HTMLInputElement).checked);
   const applySun = (t: number) => {
     const S = sunAt(t);
     map.setPaintProperty('hillshade', 'hillshade-illumination-direction', S.az);
@@ -169,7 +195,7 @@ async function boot() {
     const d = Math.abs(((S.az - 220 + 540) % 360) - 180);
     map.setPaintProperty('relief-sun', 'raster-opacity', Math.max(0, 1 - d / 75) * 0.9);
     map.setPaintProperty('relief-ao', 'raster-opacity', 0.85 + 0.15 * Math.min(1, d / 75));
-    map.setSky({ 'sky-color': S.sky, 'horizon-color': S.horizon, 'fog-color': S.fog, 'sky-horizon-blend': 0.55, 'horizon-fog-blend': 0.65, 'fog-ground-blend': 0.18, 'atmosphere-blend': 0 } as any);
+    map.setSky({ 'sky-color': S.sky, 'horizon-color': S.horizon, 'fog-color': S.fog, 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.8, 'fog-ground-blend': 0.32, 'atmosphere-blend': 0 } as any);
     $('lSunOut').textContent = fmtHour(t);
   };
   $<HTMLInputElement>('lSun').oninput = (e) => applySun(+(e.target as HTMLInputElement).value);
@@ -199,7 +225,11 @@ async function boot() {
     const c = $('card'); c.innerHTML = '<div class="card-h"><div class="dbadge">' + badge + '</div><div><h3>' + esc(title) + '</h3><p>' + esc(sub) + '</p></div><button class="x" aria-label="Close">' + I.close + '</button></div>' + (stats ? '<div class="cstats">' + stats + '</div>' : '') + (cardNote ? '<p class="cnote">' + cardNote + '</p>' : '') +
       (acts.length ? '<div class="cacts">' + acts.map((a, i) => '<button class="btn' + (a.primary ? ' primary' : '') + '" data-ai="' + i + '">' + a.icon + esc(a.label) + '</button>').join('') + '</div>' : '');
     cardNote = '';
-    c.classList.remove('hidden'); (c.querySelector('.x') as HTMLButtonElement).onclick = hideCard;
+    c.classList.remove('hidden', 'closing');
+    const rct = c.getBoundingClientRect();
+    c.style.setProperty('--ox', Math.max(0, Math.min(rct.width, lastTap.x - rct.left)) + 'px'); c.style.setProperty('--oy', Math.max(0, Math.min(rct.height, lastTap.y - rct.top)) + 'px');
+    c.style.animation = 'none'; void c.offsetWidth; c.style.animation = '';
+    (c.querySelector('.x') as HTMLButtonElement).onclick = hideCard;
     c.querySelectorAll<HTMLButtonElement>('[data-ai]').forEach((b) => (b.onclick = () => acts[+b.dataset.ai!].fn()));
   };
   const aspectOfLines = (lines: number[][][]) => { let x = 0, y = 0; for (const l of lines) for (const c of l) { const a = dem.aspectAt(c[1], c[0]); if (a) { const m = Math.hypot(a.gx, a.gy) || 1; x += a.gx / m; y += a.gy / m; } }
@@ -242,6 +272,16 @@ async function boot() {
       v8?.router.targetsFor('lift', q.name).length ? [{ label: 'Directions', icon: I.route, primary: true, fn: () => v8!.routeTo({ kind: 'lift', name: q.name }) }] : []);
     if (stl?.html) $('card').querySelector('.card-h p')!.insertAdjacentHTML('afterbegin', stl.html + ' ');
   };
+  const inspectPlace = (f: any) => {
+    const p = f.properties; const ll = (f.geometry as any).coordinates as [number, number];
+    map.setFilter('trail-sel-glow', ['==', ['get', 'name'], '__none__']); map.setFilter('lift-sel-glow', ['==', ['get', 'name'], '__none__']);
+    probe.setLngLat(ll).addTo(map);
+    const e = dem.elevation(ll[1], ll[0]); const lodge = p.kind === 'lodge';
+    const lodgeName = Object.keys(v8?.router.g.lodges ?? {}).find((n) => n === p.name);
+    showCard(lodge ? I.lodge : I.peak, LODGE_LABEL[p.name] || p.name, lodge ? 'Lodge' : 'Summit',
+      stat('Elevation', p.elev_ft ? n0(p.elev_ft) : e !== undefined ? n0(e * M2FT) : '–', 'ft') + stat('Latitude', ll[1].toFixed(4)) + stat('Longitude', ll[0].toFixed(4)),
+      v8 ? [{ label: 'Directions', icon: I.route, primary: true, fn: () => v8!.routeTo(lodgeName ? { kind: 'lodge', name: lodgeName } : { kind: 'point', name: p.name, lat: ll[1], lon: ll[0] }) }] : []);
+  };
   const inspectTerrain = (ll: maplibregl.LngLat) => {
     const e = dem.elevation(ll.lat, ll.lng), s = dem.slopeAt(ll.lat, ll.lng), a = dem.aspectAt(ll.lat, ll.lng);
     map.setFilter('trail-sel-glow', ['==', ['get', 'name'], '__none__']); map.setFilter('lift-sel-glow', ['==', ['get', 'name'], '__none__']);
@@ -253,16 +293,25 @@ async function boot() {
       v8 ? [{ label: 'Route here', icon: I.route, primary: true, fn: () => v8!.routeTo({ kind: 'point', name: 'Dropped pin', lat: ll.lat, lon: ll.lng }) }, { label: 'Meet here', icon: I.flag, fn: () => { v8!.setPin(ll.lat, ll.lng); hideCard(); } }] : []);
   };
   map.on('click', (e) => {
+    lastTap = { x: e.point.x, y: e.point.y }; haptic(6);
     if (v8?.interceptClick(e.lngLat)) return;
     toggleViews(false); closeSheets();
     const bx: [maplibregl.PointLike, maplibregl.PointLike] = [[e.point.x - 12, e.point.y - 12], [e.point.x + 12, e.point.y + 12]];
+    // v9: labels and their glyphs are tappable and open the same cards
+    const lab = ['poi-major', 'poi-minor', 'lift-label', 'lift-label-top', 'lift-terminal'].filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+    const lb = lab.length ? map.queryRenderedFeatures(bx, { layers: lab }) : [];
+    if (lb.length) {
+      const f = lb[0];
+      if (f.layer.id.startsWith('lift')) { const full = liftLines.find((l: any) => l.properties.name === f.properties.name); if (full) return inspectLift(full); }
+      return inspectPlace(f);
+    }
     const lf = map.getLayer('lift-hit') && map.getLayoutProperty('lift-hit', 'visibility') !== 'none' ? map.queryRenderedFeatures(bx, { layers: ['lift-hit'] }) : [];
     if (lf.length) return inspectLift(lf[0]);
     const tf = map.queryRenderedFeatures(bx, { layers: ['trail-hit'] });
     if (tf.length) { const best = tf.find((f) => f.properties.name) ?? tf[0]; return inspectTrail({ ...best, id: best.id, properties: best.properties }); }
     inspectTerrain(e.lngLat);
   });
-  map.on('mousemove', (e) => { const f = map.queryRenderedFeatures([[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]], { layers: ['trail-hit', 'lift-hit'] }); map.getCanvas().style.cursor = f.length ? 'pointer' : ''; });
+  map.on('mousemove', (e) => { const f = map.queryRenderedFeatures([[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]], { layers: ['trail-hit', 'lift-hit', 'poi-major', 'poi-minor', 'lift-label', 'lift-label-top', 'lift-terminal'].filter((id) => map.getLayer(id)) }); map.getCanvas().style.cursor = f.length ? 'pointer' : ''; });
 
   // ---------------------------------------------------------------- GPS / record / simulate
   const puckEl = document.createElement('div'); puckEl.className = 'puck'; puckEl.innerHTML = '<div class="cone"></div><div class="pulse"></div><div class="dot"></div>';
@@ -426,10 +475,23 @@ async function boot() {
 
   // ---------------------------------------------------------------- go
   map.once('load', () => {
-    addPillImages(map); applyGroups(); applySun(+$<HTMLInputElement>('lSun').value); document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'); syncChrome(); syncDock();
-    VIEWS[0].go();
+    addMarkerImages(map); applyGroups(); applySun(+$<HTMLInputElement>('lSun').value); document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'); syncChrome(); syncDock();
+    if (willIntro) {
+      // begin once the loading screen has faded, so the whole move is visible
+      const begin = () => { if (introStarted) return; introStarted = true; window.setTimeout(() => playIntro(map, homeView()), 500); };
+      const lo = $('loading');
+      if (lo.classList.contains('done')) begin();
+      else { new MutationObserver((_, ob) => { if (lo.classList.contains('done')) { ob.disconnect(); begin(); } }).observe(lo, { attributes: true, attributeFilter: ['class'] }); window.setTimeout(begin, 11000); }
+} else VIEWS[0].go();
+    const si = $<HTMLInputElement>('sIntro'); si.checked = !introDisabled(); si.onchange = () => setIntroDisabled(!si.checked);
     installV8({ map, toast, getFix: () => lastFix && !lastFix.sim ? lastFix : null, startLocate: (f) => { if (!gpsCtl.active) { if (sim?.running) stopSim(); gpsCtl.start(); toast('Finding your location…'); } if (f) startFollow(); syncDock(); },
       openSheet, closeSheets, hideCard, mobile, showCard }).then((x) => { v8 = x; (window as any).bb3d.v8 = x; }).catch((e) => console.warn('v8 features failed', e));
+    // v9 speed: fetch the 2.1 MB contour lines only once the first view is up, or sooner if the user zooms in
+    let contoursAsked = false;
+    const loadContours = () => { if (contoursAsked) return; contoursAsked = true; fetch('./data/bogus-contours.geojson').then((r) => r.json()).then((fc) => (map.getSource('contours') as any)?.setData(fc)).catch(() => { contoursAsked = false; }); };
+    const contourCheck = () => { if (map.getZoom() >= 13.3) loadContours(); };
+    map.on('zoomend', contourCheck);
+    map.once('idle', () => window.setTimeout(loadContours, 1500)); window.setTimeout(loadContours, 12000);
     let done = false; const finish = () => { if (done) return; done = true; $('loading').classList.add('done'); document.body.classList.add('ready'); };
     map.once('idle', finish); window.setTimeout(finish, 9000);
   });

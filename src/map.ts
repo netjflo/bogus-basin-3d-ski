@@ -81,10 +81,12 @@ const EMPTY: any = { type: 'FeatureCollection', features: [] };
 const LINE: ExpressionSpecification = ['==', ['geometry-type'], 'LineString'];
 const FONT_B = ['Noto Sans Bold'];
 const FONT_R = ['Noto Sans Regular'];
+// short lift name from the raw lift properties (the lift line source has no precomputed 'short')
+const LIFT_SHORT: ExpressionSpecification = ['let', 'n', ['coalesce', ['get', 'name'], ''], ['let', 'k', ['index-of', ' #', ['var', 'n']], ['let', 'b', ['case', ['>=', ['var', 'k'], 0], ['slice', ['var', 'n'], 0, ['var', 'k']], ['var', 'n']], ['let', 'c', ['index-of', ' Chair', ['var', 'b']], ['case', ['>=', ['var', 'c'], 0], ['slice', ['var', 'b'], 0, ['var', 'c']], ['var', 'b']]]]]];
 
 // georeferenced bounds of the Blender snow-corridor bake (scripts/terrain, snow_grid.json); mercator-linear like all image sources
 export const SNOW_BOUNDS = { west: -116.118, east: -116.05399683, north: 43.788, south: 43.75000148 };
-export interface StyleData { ribbons: any; trails: any; lifts: any; liftLabels: any; pois: any; slopeBounds: { west: number; south: number; east: number; north: number } }
+export interface StyleData { ribbons: any; trails: any; lifts: any; liftLabels: any; liftLines: any; pois: any; slopeBounds: { west: number; south: number; east: number; north: number } }
 
 export function buildStyle(d: StyleData): StyleSpecification {
   const b = d.slopeBounds;
@@ -98,7 +100,7 @@ export function buildStyle(d: StyleData): StyleSpecification {
       hs: { type: 'raster-dem', tiles: ['bbdem://{z}/{x}/{y}'], tileSize: 256, maxzoom: 16, encoding: 'terrarium' },
       'relief-ao': { type: 'image', url: './data/relief-ao.webp', coordinates: [[b.west, b.north], [b.east, b.north], [b.east, b.south], [b.west, b.south]] },
       'relief-sun': { type: 'image', url: './data/relief-sun.webp', coordinates: [[b.west, b.north], [b.east, b.north], [b.east, b.south], [b.west, b.south]] },
-      contours: { type: 'geojson', data: './data/bogus-contours.geojson' },
+      contours: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }, // v9: loaded lazily (2.1 MB; invisible below z 13.6)
       slope: { type: 'image', url: './data/bogus-slope-overlay.png', coordinates: [[b.west, b.north], [b.east, b.north], [b.east, b.south], [b.west, b.south]] },
       trails: { type: 'geojson', data: d.trails, attribution: 'Trails & lifts © OpenStreetMap contributors' },
       ribbons: { type: 'geojson', data: d.ribbons },
@@ -107,6 +109,7 @@ export function buildStyle(d: StyleData): StyleSpecification {
       boundary: { type: 'geojson', data: './data/bogus-boundary.geojson' },
       lifts: { type: 'geojson', data: d.lifts },
       liftlabels: { type: 'geojson', data: d.liftLabels },
+      liftlines: { type: 'geojson', data: d.liftLines },
       pois: { type: 'geojson', data: d.pois },
       track: { type: 'geojson', data: EMPTY },
       replay: { type: 'geojson', data: EMPTY },
@@ -157,9 +160,9 @@ export function buildStyle(d: StyleData): StyleSpecification {
       // lifts: transit-style crimson/white
       { id: 'lift-sel-glow', type: 'line', source: 'lifts', filter: ['==', ['get', 'name'], '__none__'], paint: { 'line-color': '#ffffff', 'line-width': LW('lift-sel-glow'), 'line-blur': 5, 'line-opacity': 0.5 } },
       { id: 'lift-casing', type: 'line', source: 'lifts', filter: LINE, layout: { 'line-cap': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': LW('lift-casing'), 'line-opacity': 0.82, 'line-blur': 0.4 } },
-      { id: 'lift-line', type: 'line', source: 'lifts', filter: LINE, layout: { 'line-cap': 'round' }, paint: { 'line-color': '#e8334f', 'line-width': LW('lift-line') } },
+      { id: 'lift-line', type: 'line', source: 'lifts', filter: LINE, layout: { 'line-cap': 'round' }, paint: { 'line-color': '#c4485a', 'line-width': LW('lift-line') } },
       { id: 'lift-tower', type: 'circle', source: 'lifts', minzoom: 14.6, filter: ['==', ['get', 'type'], 'pylon'],
-        paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.6, 1.1, 18, 2.6], 'circle-color': '#ffffff', 'circle-stroke-color': '#e8334f', 'circle-stroke-width': 0.9, 'circle-pitch-alignment': 'map' } },
+        paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.6, 1.1, 18, 2.6], 'circle-color': '#ffffff', 'circle-stroke-color': '#c4485a', 'circle-stroke-width': 0.9, 'circle-pitch-alignment': 'map' } },
       { id: 'lift-hit', type: 'line', source: 'lifts', filter: LINE, paint: { 'line-color': '#000', 'line-width': 22, 'line-opacity': 0 } },
 
       // v8 directions: soft white halo, luminous core, lifts dashed
@@ -181,7 +184,7 @@ export function buildStyle(d: StyleData): StyleSpecification {
         layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': FONT_B, 'text-size': ['interpolate', ['linear'], ['zoom'], 14.5, 10.5, 17, 13.5],
           'text-letter-spacing': 0.03, 'symbol-spacing': 320, 'text-max-angle': 26, 'text-padding': 6, 'text-allow-overlap': false, 'text-keep-upright': true,
           'symbol-sort-key': ['-', 0, ['get', 'length_m']], 'text-pitch-alignment': 'viewport' },
-        paint: { 'text-color': '#ffffff', 'text-halo-color': 'rgba(6, 10, 18, 0.92)', 'text-halo-width': 1.5, 'text-halo-blur': 0.4,
+        paint: { 'text-color': 'rgba(255, 255, 255, 0.94)', 'text-halo-color': 'rgba(8, 11, 17, 0.82)', 'text-halo-width': 1.4, 'text-halo-blur': 0.6,
           'text-opacity': ['interpolate', ['linear'], ['zoom'], 14.5, 0, 14.9, 1] } },
       { id: 'bc-label', type: 'symbol', source: 'trails', minzoom: 14.2, filter: ['all', LINE, ['!=', ['get', 'name'], ''], ['==', ['get', 'group'], 'backcountry']],
         layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': FONT_B, 'text-size': 11, 'symbol-spacing': 360, 'text-max-angle': 26, 'text-padding': 6, 'text-pitch-alignment': 'viewport' },
@@ -189,19 +192,38 @@ export function buildStyle(d: StyleData): StyleSpecification {
       { id: 'nordic-label', type: 'symbol', source: 'trails', minzoom: 15.5, filter: ['all', LINE, ['!=', ['get', 'name'], ''], ['==', ['get', 'group'], 'nordic']],
         layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': FONT_R, 'text-size': 11, 'symbol-spacing': 360, 'text-max-angle': 26, 'text-padding': 6, 'text-pitch-alignment': 'viewport' },
         paint: { 'text-color': '#ece6ff', 'text-halo-color': 'rgba(10, 6, 24, 0.9)', 'text-halo-width': 1.3 } },
-      { id: 'lift-label', type: 'symbol', source: 'liftlabels', minzoom: 12.4, filter: ['any', ['==', ['get', 'type'], 'chair_lift'], ['>=', ['zoom'], 15.8]],
-        layout: { 'text-field': ['get', 'short'], 'text-font': FONT_B, 'text-size': 11.5, 'text-max-width': 30, 'icon-image': 'pill-lift', 'icon-text-fit': 'both', 'icon-text-fit-padding': [2, 4, 2, 4],
-          'text-allow-overlap': false, 'icon-allow-overlap': false, 'text-padding': 8, 'symbol-sort-key': 10, 'text-pitch-alignment': 'viewport', 'icon-pitch-alignment': 'viewport' },
-        paint: { 'text-color': '#ffffff', 'text-opacity': ['interpolate', ['linear'], ['zoom'], 12.4, 0, 12.7, 1], 'icon-opacity': ['interpolate', ['linear'], ['zoom'], 12.4, 0, 12.7, 1] } },
-      { id: 'poi-minor', type: 'symbol', source: 'pois', minzoom: 14.8, filter: ['all', ['!', ['in', ['get', 'name'], ['literal', MAJOR_POIS]]], ['!=', ['get', 'name'], 'Lodge Cat Track'], ['!=', ['get', 'kind'], 'landmark']],
-        layout: { 'text-field': ['get', 'label'], 'text-font': FONT_B, 'text-size': 11, 'text-max-width': 30, 'icon-image': ['match', ['get', 'kind'], 'lodge', 'pill-lodge', 'pill-peak'], 'icon-text-fit': 'both',
-          'icon-text-fit-padding': [2, 4, 2, 4], 'text-padding': 8, 'symbol-sort-key': 5, 'text-pitch-alignment': 'viewport', 'icon-pitch-alignment': 'viewport' },
-        paint: { 'text-color': '#ffffff' } },
+      // v9 labels: quiet hierarchy. Tier 1 lodges + summits (glyph + haloed text), tier 2 lifts (tracked caps),
+      // tier 3 runs (along the line). No pills. Collision on, terrain-occluded, faded in by zoom.
+      { id: 'lift-terminal', type: 'symbol', source: 'liftlabels', minzoom: 13.4, filter: ['all', ['==', ['geometry-type'], 'Point'], ['any', ['==', ['get', 'type'], 'chair_lift'], ['>=', ['zoom'], 15.6]]],
+        layout: { 'icon-image': ['match', ['get', 'kind'], 'top', 'mk-lift-top', 'mk-lift-base'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 13.4, 0.8, 16.5, 1],
+          'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-pitch-alignment': 'viewport', 'symbol-sort-key': 20 },
+        paint: { 'icon-opacity': ['interpolate', ['linear'], ['zoom'], 13.4, 0, 13.9, 1] } },
+      { id: 'lift-label', type: 'symbol', source: 'liftlines', minzoom: 12.8, filter: ['any', ['==', ['get', 'type'], 'chair_lift'], ['>=', ['zoom'], 15.8]],
+        layout: { 'symbol-placement': 'line', 'symbol-spacing': 360, 'text-field': LIFT_SHORT, 'text-font': FONT_R, 'text-transform': 'uppercase', 'text-letter-spacing': 0.16,
+          'text-size': ['interpolate', ['linear'], ['zoom'], 12.8, 9.5, 16.5, 11], 'text-max-angle': 75, 'text-padding': 10, 'text-keep-upright': true,
+          'text-allow-overlap': false, 'symbol-sort-key': -100000, 'text-pitch-alignment': 'viewport' },
+        paint: { 'text-color': 'rgba(241, 243, 246, 0.9)', 'text-halo-color': 'rgba(8, 11, 17, 0.8)', 'text-halo-width': 1.4, 'text-halo-blur': 0.6,
+          'text-opacity': ['interpolate', ['linear'], ['zoom'], 12.8, 0, 13.2, 1] } },
+      { id: 'lift-label-top', type: 'symbol', source: 'liftlabels', minzoom: 12.8, filter: ['all', ['==', ['get', 'kind'], 'top'], ['any', ['==', ['get', 'type'], 'chair_lift'], ['>=', ['zoom'], 15.8]]],
+        layout: { 'visibility': 'none', 'text-field': ['get', 'short'], 'text-font': FONT_R, 'text-transform': 'uppercase', 'text-letter-spacing': 0.16,
+          'text-size': ['interpolate', ['linear'], ['zoom'], 12.8, 9.5, 16.5, 11], 'text-max-width': 9, 'text-anchor': 'bottom', 'text-offset': [0, -0.75],
+          'text-padding': 6, 'text-allow-overlap': false, 'symbol-sort-key': -100000, 'text-pitch-alignment': 'viewport' },
+        paint: { 'text-color': 'rgba(241, 243, 246, 0.9)', 'text-halo-color': 'rgba(8, 11, 17, 0.8)', 'text-halo-width': 1.4, 'text-halo-blur': 0.6,
+          'text-opacity': ['interpolate', ['linear'], ['zoom'], 12.8, 0, 13.2, 1] } },
+      { id: 'poi-minor', type: 'symbol', source: 'pois', minzoom: 14.2, filter: ['all', ['!', ['in', ['get', 'name'], ['literal', MAJOR_POIS]]], ['!=', ['get', 'name'], 'Lodge Cat Track'], ['!=', ['get', 'kind'], 'landmark']],
+        layout: { 'icon-image': ['match', ['get', 'kind'], 'lodge', 'mk-lodge', 'mk-summit'], 'icon-size': 0.85, 'icon-allow-overlap': false,
+          'text-field': ['get', 'label'], 'text-font': FONT_R, 'text-size': 11.5, 'text-letter-spacing': 0.02, 'text-max-width': 9,
+          'text-variable-anchor': ['top', 'bottom', 'left', 'right'], 'text-radial-offset': 0.85, 'text-justify': 'auto', 'text-padding': 4,
+          'symbol-sort-key': 5, 'text-pitch-alignment': 'viewport', 'icon-pitch-alignment': 'viewport' },
+        paint: { 'text-color': 'rgba(247, 244, 236, 0.92)', 'text-halo-color': 'rgba(8, 11, 17, 0.78)', 'text-halo-width': 1.4, 'text-halo-blur': 0.6,
+          'text-opacity': ['interpolate', ['linear'], ['zoom'], 14.2, 0, 14.6, 1], 'icon-opacity': ['interpolate', ['linear'], ['zoom'], 14.2, 0, 14.6, 1] } },
       { id: 'poi-major', type: 'symbol', source: 'pois', minzoom: 11, filter: ['in', ['get', 'name'], ['literal', MAJOR_POIS]],
-        layout: { 'text-field': ['format', ['get', 'label'], {}, ['get', 'elevTxt'], { 'font-scale': 0.86, 'text-color': 'rgba(255,255,255,0.68)' }], 'text-font': FONT_B, 'text-size': 12.5, 'text-max-width': 30,
-          'icon-image': ['match', ['get', 'kind'], 'lodge', 'pill-lodge', 'pill-peak'], 'icon-text-fit': 'both', 'icon-text-fit-padding': [3, 5, 3, 5],
-          'text-padding': 10, 'symbol-sort-key': 0, 'text-pitch-alignment': 'viewport', 'icon-pitch-alignment': 'viewport' },
-        paint: { 'text-color': '#ffffff' } },
+        layout: { 'icon-image': ['match', ['get', 'kind'], 'lodge', 'mk-lodge', 'mk-summit'], 'icon-allow-overlap': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.85, 16, 1.05],
+          'text-field': ['format', ['get', 'label'], {}, '\n', {}, ['get', 'elevTxt'], { 'font-scale': 0.8, 'text-color': 'rgba(247, 244, 236, 0.7)' }],
+          'text-font': FONT_R, 'text-size': ['interpolate', ['linear'], ['zoom'], 12, 12, 16, 13.5], 'text-letter-spacing': 0.02, 'text-line-height': 1.15, 'text-max-width': 9,
+          'text-variable-anchor': ['top', 'bottom', 'left', 'right'], 'text-radial-offset': 0.95, 'text-justify': 'auto', 'text-padding': 4,
+          'symbol-sort-key': 0, 'text-pitch-alignment': 'viewport', 'icon-pitch-alignment': 'viewport' },
+        paint: { 'text-color': '#f7f4ec', 'text-halo-color': 'rgba(8, 11, 17, 0.78)', 'text-halo-width': 1.5, 'text-halo-blur': 0.6 } },
     ],
     terrain: { source: 'dem', exaggeration: 1.3 },
     sky: {
@@ -212,21 +234,12 @@ export function buildStyle(d: StyleData): StyleSpecification {
   } as StyleSpecification;
 }
 
-/** Stretchable frosted pill images with a leading glyph (lift dot / peak triangle / lodge roof). */
-export function addPillImages(map: MLMap, only?: string) {
-  const make = (id: string, draw: (c: CanvasRenderingContext2D) => void) => {
-    if (only && only !== id) return;
-    if (map.hasImage(id)) return;
-    const Wd = 88, H = 48, r = 24;
-    const cv = document.createElement('canvas'); cv.width = Wd; cv.height = H;
-    const c = cv.getContext('2d')!;
-    c.beginPath(); c.roundRect(1.5, 1.5, Wd - 3, H - 3, r - 1.5);
-    c.fillStyle = 'rgba(13, 17, 25, 0.84)'; c.fill();
-    c.lineWidth = 2; c.strokeStyle = 'rgba(255,255,255,0.22)'; c.stroke();
-    draw(c);
-    map.addImage(id, c.getImageData(0, 0, Wd, H), { pixelRatio: 2, content: [40, 10, 74, 38], stretchX: [[46, 66]], stretchY: [[22, 26]] });
-  };
-  make('pill-lift', (c) => { c.beginPath(); c.arc(23, 24, 7.5, 0, Math.PI * 2); c.fillStyle = '#ff2d55'; c.fill(); c.lineWidth = 2.5; c.strokeStyle = '#fff'; c.stroke(); });
-  make('pill-peak', (c) => { c.beginPath(); c.moveTo(14, 31); c.lineTo(23, 15); c.lineTo(32, 31); c.closePath(); c.fillStyle = '#ffffff'; c.fill(); });
-  make('pill-lodge', (c) => { c.beginPath(); c.moveTo(13, 24); c.lineTo(23, 15); c.lineTo(33, 24); c.lineTo(30, 24); c.lineTo(30, 33); c.lineTo(16, 33); c.lineTo(16, 24); c.closePath(); c.fillStyle = '#ffc24a'; c.fill(); });
+/** v9 marker family (scripts/design/markers.py): loaded at the device pixel ratio, 1x/2x/3x. */
+export const MARKERS = ['mk-lodge', 'mk-summit', 'mk-lift-top', 'mk-lift-base', 'mk-route-start', 'mk-route-end'];
+export function addMarkerImages(map: MLMap, only?: string) {
+  const pr = Math.min(3, Math.max(1, Math.round(window.devicePixelRatio || 1)));
+  for (const id of MARKERS) {
+    if ((only && only !== id) || map.hasImage(id)) continue;
+    map.loadImage('./markers/' + id + (pr > 1 ? '@' + pr + 'x' : '') + '.png').then((img) => { if (!map.hasImage(id)) map.addImage(id, img.data, { pixelRatio: pr }); }).catch(() => {});
+  }
 }

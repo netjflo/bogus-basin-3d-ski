@@ -13,6 +13,10 @@
   <link rel="icon" type="image/png" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
   <title>Bogus Basin 3D</title>
+  <link rel="preload" href="./data/bogus-dem.json" as="fetch" crossorigin />
+  <link rel="preload" href="./data/bogus-trails.geojson" as="fetch" crossorigin />
+  <link rel="preload" href="./data/bogus-lifts.geojson" as="fetch" crossorigin />
+  <link rel="preload" href="./dem/coverage.json" as="fetch" crossorigin />
   <script>window.CESIUM_BASE_URL = './cesium/';</script>
 </head>
 <body>
@@ -94,6 +98,7 @@
     <label class="sel"><span>Playback</span><select id="simSpeed"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
     <h3>Recording</h3>
     <label class="tgl"><span>Keep screen awake</span><input type="checkbox" id="sWake" checked /><i></i></label>
+    <label class="tgl"><span>Opening flyover <small>once a day</small></span><input type="checkbox" id="sIntro" checked /><i></i></label>
     <p class="muted small">Trails &amp; lifts © OpenStreetMap contributors. Elevation USGS 3DEP via AWS Terrain Tiles. Imagery © Esri, Maxar, Earthstar Geographics. Not an official Bogus Basin product. Obey signage and closures.</p>
   </aside>
 

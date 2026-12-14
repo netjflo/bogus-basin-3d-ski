@@ -48,8 +48,8 @@ export async function installV8(ctx: Ctx) {
   const prefs: Prefs = JSON.parse(localStorage.getItem('bb3d.prefs') || 'null') || { maxLevel: 'black', openOnly: true, avoidPark: true };
   let fromMode: 'gps' | 'lodge' | 'pick' = 'gps'; let fromPt: [number, number] | null = null; let dest: Target | null = null; let picking: null | 'from' | 'to' = null;
   let current: Route | null = null;
-  const startMk = new maplibregl.Marker({ element: Object.assign(document.createElement('div'), { className: 'rstart' }), opacityWhenCovered: '0' } as any);
-  const endMk = new maplibregl.Marker({ element: Object.assign(document.createElement('div'), { className: 'rend' }), opacityWhenCovered: '0' } as any);
+  const startMk = new maplibregl.Marker({ element: Object.assign(document.createElement('div'), { className: 'rstart mk-img' }), opacityWhenCovered: '0' } as any);
+  const endMk = new maplibregl.Marker({ element: Object.assign(document.createElement('div'), { className: 'rend mk-img' }), opacityWhenCovered: '0' } as any);
   const lvButtons = document.querySelectorAll<HTMLButtonElement>('#goLevel button');
   const syncPrefsUI = () => { lvButtons.forEach((b) => b.classList.toggle('on', b.dataset.lv === prefs.maxLevel)); $<HTMLInputElement>('goOpen').checked = prefs.openOnly && !!status; $<HTMLInputElement>('goPark').checked = prefs.avoidPark;
     $('goOpenNote').textContent = status ? '' : '(status unavailable)'; $<HTMLInputElement>('goOpen').disabled = !status; };
@@ -112,12 +112,39 @@ export async function installV8(ctx: Ctx) {
     if (t.kind === 'run' || t.kind === 'lift' || t.kind === 'lodge') return router.targetsFor(t.kind, t.name);
     const near = router.nearAny(t.lat!, t.lon!, 300, 6); return near.filter((n) => n.d <= near[0]?.d + 40).map((n) => n.i);
   };
+  let drawRAF = 0;
+  const hav = (a: number[], b: number[]) => { const R = 6371000, r = Math.PI / 180; const dLat = (b[1] - a[1]) * r, dLon = (b[0] - a[0]) * r; const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * r) * Math.cos(b[1] * r) * Math.sin(dLon / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
   const drawRoute = (r: Route | null, start?: [number, number]) => {
     const src = map.getSource('route') as maplibregl.GeoJSONSource;
-    src?.setData({ type: 'FeatureCollection', features: r ? r.edges.map((e) => ({ type: 'Feature', properties: { k: e.k }, geometry: { type: 'LineString', coordinates: e.c } })) : [] } as any);
-    if (!r) { startMk.remove(); endMk.remove(); return; }
-    const a = r.coords[0], z = r.coords[r.coords.length - 1];
-    startMk.setLngLat((start ?? a) as [number, number]).addTo(map); endMk.setLngLat(z as [number, number]).addTo(map);
+    cancelAnimationFrame(drawRAF);
+    if (!r) { src?.setData({ type: 'FeatureCollection', features: [] } as any); startMk.remove(); endMk.remove(); return; }
+    const feats = r.edges.map((e) => ({ type: 'Feature', properties: { k: e.k }, geometry: { type: 'LineString', coordinates: e.c } }));
+    const a0 = r.coords[0], z = r.coords[r.coords.length - 1];
+    startMk.setLngLat((start ?? a0) as [number, number]).addTo(map);
+    endMk.remove();
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { src?.setData({ type: 'FeatureCollection', features: feats } as any); endMk.setLngLat(z as [number, number]).addTo(map); return; }
+    // draw-on: reveal the route from start to finish over ~1.1 s, eased
+    const cum: number[] = []; let total = 0;
+    feats.forEach((f) => { let L = 0; const c = f.geometry.coordinates; for (let i = 1; i < c.length; i++) L += hav(c[i - 1], c[i]); cum.push(L); total += L; });
+    const t0 = performance.now(), dur = 1100;
+    const partial = (dist: number) => {
+      const out: any[] = []; let left = dist;
+      for (let i = 0; i < feats.length && left > 0; i++) {
+        const f = feats[i];
+        if (left >= cum[i]) { out.push(f); left -= cum[i]; continue; }
+        const c = f.geometry.coordinates; const seg: number[][] = [c[0]];
+        for (let j = 1; j < c.length; j++) { const d = hav(c[j - 1], c[j]); if (left >= d) { seg.push(c[j]); left -= d; } else { const t = d ? left / d : 0; seg.push([c[j - 1][0] + (c[j][0] - c[j - 1][0]) * t, c[j - 1][1] + (c[j][1] - c[j - 1][1]) * t]); break; } }
+        if (seg.length > 1) out.push({ ...f, geometry: { type: 'LineString', coordinates: seg } });
+        left = 0;
+      }
+      return out;
+    };
+    const tick = () => {
+      const t = Math.min(1, (performance.now() - t0) / dur); const e = 1 - Math.pow(1 - t, 3); const dist = total * e;
+      src?.setData({ type: 'FeatureCollection', features: partial(dist) } as any);
+      if (t < 1) drawRAF = requestAnimationFrame(tick); else { src?.setData({ type: 'FeatureCollection', features: feats } as any); endMk.setLngLat(z as [number, number]).addTo(map); }
+    };
+    drawRAF = requestAnimationFrame(tick);
   };
   const fit = (r: Route) => {
     const b = new maplibregl.LngLatBounds(); r.coords.forEach((c) => b.extend(c as [number, number]));
@@ -204,7 +231,7 @@ export async function installV8(ctx: Ctx) {
     for (const [uid, r] of markers) if (!seen.has(uid)) { r.mk.remove(); markers.delete(uid); }
     const p = group.state?.pin;
     if (p && p.exp > Date.now()) {
-      if (!pinMk) { const el = document.createElement('div'); el.innerHTML = '<svg class="mpin" viewBox="0 0 34 44"><path d="M17 43s15-13.2 15-25A15 15 0 0 0 2 18c0 11.8 15 25 15 25z" fill="#5ac8fa" stroke="#fff" stroke-width="2.5"/><path d="M12 11v15M12 11h10l-2 3.5 2 3.5H12" fill="#0b1324" stroke="#0b1324" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+      if (!pinMk) { const el = document.createElement('div'); el.className = 'mpin mk-img';
         el.onclick = (e) => { e.stopPropagation(); const q = group.state?.pin; if (q) ctx.showCard(I.flag, q.label || 'Meet-up', 'Set by ' + (group.state?.members[q.by]?.name || 'a friend') + ' · ' + ago(q.t), '', [{ label: 'Route here', icon: I.route, primary: true, fn: () => routeTo({ kind: 'pin', name: q.label || 'Meet-up', lat: q.lat, lon: q.lon }) }, { label: 'Clear', icon: I.close, fn: () => { group.be?.setPin(group.code, null); ctx.hideCard(); } }]); };
         pinMk = new maplibregl.Marker({ element: el, anchor: 'bottom', opacityWhenCovered: '0' } as any).setLngLat([p.lon, p.lat]).addTo(map); }
       else pinMk.setLngLat([p.lon, p.lat]);

@@ -264,3 +264,47 @@ input[type=password], input[type=text] { width: 100%; max-width: none; height: 4
 .cnote { margin: 12px 0 0; font-size: 12px; line-height: 1.5; color: rgba(255,255,255,.72); border-top: 1px solid var(--line2); padding-top: 10px; }
 .cnote .warn { color: var(--warn); font-weight: 650; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* v9 marker family (scripts/design/markers.py + Blender meet-up pin) */
+.rstart.mk-img { width: 22px; height: 22px; border: 0; border-radius: 0; background: url('../markers/mk-route-start.png') center / contain no-repeat; box-shadow: none; }
+.rend.mk-img { width: 26px; height: 26px; border: 0; border-radius: 0; background: url('../markers/mk-route-end.png') center / contain no-repeat; box-shadow: none; }
+.mpin.mk-img { width: 46px; height: 52px; background: url('../markers/mk-meetup.png') center bottom / contain no-repeat; filter: none; }
+@media (-webkit-min-device-pixel-ratio: 1.5), (min-resolution: 1.5dppx) {
+  .rstart.mk-img { background-image: url('../markers/mk-route-start@2x.png'); }
+  .rend.mk-img { background-image: url('../markers/mk-route-end@2x.png'); }
+  .mpin.mk-img { background-image: url('../markers/mk-meetup@2x.png'); }
+}
+@media (-webkit-min-device-pixel-ratio: 2.5), (min-resolution: 2.5dppx) {
+  .rstart.mk-img { background-image: url('../markers/mk-route-start@3x.png'); }
+  .rend.mk-img { background-image: url('../markers/mk-route-end@3x.png'); }
+  .mpin.mk-img { background-image: url('../markers/mk-meetup@3x.png'); }
+}
+.puck .dot { background: url('../markers/mk-me.png') center / contain no-repeat; border: 0; box-shadow: none; width: 24px; height: 24px; margin: -12px; }
+@media (-webkit-min-device-pixel-ratio: 1.5), (min-resolution: 1.5dppx) { .puck .dot { background-image: url('../markers/mk-me@2x.png'); } }
+/* friend dot: same ring weight as you-are-here */
+.fm .fd { border-width: 2.5px; box-shadow: 0 1px 2px rgba(0,0,0,.35), 0 4px 14px rgba(0,0,0,.4); }
+.fm .fl { font-weight: 640; letter-spacing: .01em; border: 1px solid rgba(255,255,255,.08); }
+/* frost grain on glass surfaces (Blender noise tile, very light) */
+.glass::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: .035; mix-blend-mode: overlay;
+  background-image: url('../markers/frost-grain.png'); background-size: 128px 128px; }
+
+/* v9 opening flyover controls */
+.intro { position: fixed; z-index: 26; left: 50%; bottom: calc(var(--sb) + 92px); transform: translate(-50%, 10px); display: flex; align-items: center; gap: 6px;
+  padding: 5px 6px 5px 14px; border-radius: 22px; opacity: 0; pointer-events: none; transition: opacity .45s var(--soft), transform .55s var(--spring); }
+.intro.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.intro-chk { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 560; color: rgba(255,255,255,.86); cursor: pointer; height: 32px; }
+.intro-chk input { display: none; }
+.intro-chk i { width: 18px; height: 18px; border-radius: 6px; border: 1.5px solid rgba(255,255,255,.45); position: relative; transition: background .25s, border-color .25s; }
+.intro-chk input:checked + i { background: #f4f6fa; border-color: #f4f6fa; }
+.intro-chk input:checked + i::after { content: ''; position: absolute; left: 5px; top: 2px; width: 5px; height: 9px; border: solid #0b1220; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.intro-skip { height: 32px; padding: 0 14px; border-radius: 16px; background: rgba(255,255,255,.1); font-size: 13px; font-weight: 640; margin-left: 6px; }
+.intro-skip:hover { background: rgba(255,255,255,.16); }
+
+/* v9 motion: cards grow out of the tapped point */
+.card { transform-origin: var(--ox, 50%) var(--oy, 100%); }
+@keyframes cardIn { from { opacity: 0; transform: translate(-50%, 6px) scale(.86); } }
+.card.closing { animation: cardOut .22s var(--soft) forwards; }
+@keyframes cardOut { to { opacity: 0; transform: translate(-50%, 6px) scale(.9); } }
+
+.intro-chk span, .intro-skip { white-space: nowrap; }
+@media (max-width: 420px) { .intro { gap: 4px; padding-left: 12px; padding-right: 6px; } .intro-chk { font-size: 12.5px; } }
