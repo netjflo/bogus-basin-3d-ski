@@ -8,6 +8,8 @@ import { I, diffIcon } from './icons';
 import { buildStyle, addPillImages, GROUPS, groupOf, groupInfo, MAJOR_POIS, speedHex, type Group, applyLineScale, pitchK } from './map';
 import type { GoogleView } from './google';
 import { installDemProtocol, sunAt, fmtHour } from './demsource';
+import { installV8, type CardAct } from './features';
+import { installSheetDrag } from './sheet';
 
 const DATA = './data/';
 const GKEY = 'bb3d.googleKey';
@@ -73,15 +75,17 @@ async function boot() {
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
   map.on('styleimagemissing', (e: any) => addPillImages(map, e.id));
   (window as any).bb3d = { map, dem };
+  let v8: Awaited<ReturnType<typeof installV8>> | null = null;
 
   // ---------------------------------------------------------------- chrome icons
   $('brandMark').innerHTML = I.mountain; $('brandChev').innerHTML = I.chev; $('tCompass').innerHTML = I.compass;
-  const stackIcons: Record<string, string> = { layers: I.layers, history: I.history, settings: I.settings };
+  const stackIcons: Record<string, string> = { layers: I.layers, history: I.stats, settings: I.settings, wx: I.cloud };
   document.querySelectorAll<HTMLButtonElement>('.sbtn[data-panel]').forEach((b) => (b.innerHTML = stackIcons[b.dataset.panel!]));
   document.querySelectorAll('.x').forEach((b) => (b.innerHTML = I.close));
   $('gClose').innerHTML = I.close + '<span>Close Earth</span>';
   const setAct = (id: string, icon: string, label?: string) => { const b = $(id); b.querySelector('i')!.innerHTML = icon; if (label) b.querySelector('span')!.textContent = label; };
-  setAct('aGps', I.gps); setAct('aFollow', I.follow); setAct('aRecord', I.record); setAct('aSave', I.save); setAct('aSim', I.play); setAct('aSlope', I.slope);
+  setAct('aGps', I.gps); setAct('aFollow', I.follow); setAct('aRecord', I.record); setAct('aSave', I.save); setAct('aSim', I.stop); setAct('aGo', I.route); setAct('aGroup', I.users); $('tSlope').innerHTML = I.slope;
+  $('sSim').innerHTML = I.play + 'Simulate a run';
 
   // legend
   $('legend').innerHTML = '<div class="lh">Slope</div>' + [...slopeMeta.classes].reverse().map((c: any) => '<div class="lg"><i style="background:rgb(' + c.rgba.slice(0, 3).join(',') + ')"></i>' + esc(c.label.replace(' ', '')) + '</div>').join('');
@@ -125,11 +129,16 @@ async function boot() {
   $('brand').onclick = () => toggleViews();
 
   // ---------------------------------------------------------------- sheets
-  const closeSheets = () => { document.querySelectorAll('.sheet').forEach((s) => s.classList.remove('open')); document.querySelectorAll('.sbtn[data-panel]').forEach((b) => b.classList.remove('on')); };
-  document.querySelectorAll<HTMLButtonElement>('.sbtn[data-panel]').forEach((b) => (b.onclick = () => {
-    const s = $('panel-' + b.dataset.panel); const open = !s.classList.contains('open'); closeSheets(); toggleViews(false); hideCard();
-    if (open) { s.classList.add('open'); b.classList.add('on'); if (b.dataset.panel === 'history') renderHistory(); }
+  const closeSheets = () => { document.querySelectorAll('.sheet').forEach((s) => s.classList.remove('open', 'peek')); document.querySelectorAll('[data-panel]').forEach((b) => b.classList.remove('on')); document.body.classList.remove('sheet-open'); (document.activeElement as HTMLElement | null)?.blur?.(); };
+  const openSheet = (id: string) => {
+    const s = $('panel-' + id); closeSheets(); toggleViews(false); hideCard();
+    s.classList.add('open'); document.body.classList.add('sheet-open'); document.querySelectorAll('[data-panel="' + id + '"]').forEach((b) => b.classList.add('on'));
+    if (id === 'history') renderHistory();
+  };
+  document.querySelectorAll<HTMLButtonElement>('[data-panel]').forEach((b) => (b.onclick = () => {
+    const open = !$('panel-' + b.dataset.panel).classList.contains('open'); if (open) openSheet(b.dataset.panel!); else closeSheets();
   }));
+  document.querySelectorAll<HTMLElement>('.sheet').forEach((sh) => installSheetDrag(sh, closeSheets));
   document.querySelectorAll<HTMLButtonElement>('.sheet .x').forEach((b) => (b.onclick = closeSheets));
 
   // ---------------------------------------------------------------- layers
@@ -172,9 +181,9 @@ async function boot() {
   $<HTMLInputElement>('lExag').oninput = (e) => { const v = +(e.target as HTMLInputElement).value; map.setTerrain({ source: 'dem', exaggeration: v }); $('lExagOut').textContent = v.toFixed(2) + '×'; };
   $<HTMLInputElement>('lSlopeOp').oninput = (e) => { const v = +(e.target as HTMLInputElement).value; map.setPaintProperty('slope', 'raster-opacity', v); $('lSlopeOpOut').textContent = Math.round(v * 100) + '%'; };
   let slopeOn = false;
-  const setSlope = (on: boolean) => { slopeOn = on; vis(['slope'], on); $('aSlope').classList.toggle('on', on); $<HTMLInputElement>('lSlope').checked = on; $('legend').classList.toggle('on', on); };
+  const setSlope = (on: boolean) => { slopeOn = on; vis(['slope'], on); $('tSlope').classList.toggle('on', on); $<HTMLInputElement>('lSlope').checked = on; $('legend').classList.toggle('on', on); };
   $<HTMLInputElement>('lSlope').onchange = (e) => setSlope((e.target as HTMLInputElement).checked);
-  $('aSlope').onclick = () => setSlope(!slopeOn);
+  $('tSlope').onclick = () => setSlope(!slopeOn);
   document.querySelectorAll<HTMLButtonElement>('#baseSeg button').forEach((b) => (b.onclick = () => {
     if (b.dataset.base === 'earth') { openEarth(); return; }
     document.querySelectorAll('#baseSeg button').forEach((x) => x.classList.toggle('on', x === b));
@@ -186,10 +195,12 @@ async function boot() {
   const hideCard = () => { $('card').classList.add('hidden'); map.setFilter('trail-sel-glow', ['==', ['get', 'name'], '__none__']); map.setFilter('ribbon-sel', ['==', ['get', 'name'], '__none__']); map.setFilter('lift-sel-glow', ['==', ['get', 'name'], '__none__']); probe.remove(); };
   const stat = (k: string, v: string, u = '') => '<div><span>' + k + '</span><b>' + v + (u ? '<small>' + u + '</small>' : '') + '</b></div>';
   let cardNote = '';
-  const showCard = (badge: string, title: string, sub: string, stats: string) => {
-    const c = $('card'); c.innerHTML = '<div class="card-h"><div class="dbadge">' + badge + '</div><div><h3>' + esc(title) + '</h3><p>' + esc(sub) + '</p></div><button class="x" aria-label="Close">' + I.close + '</button></div><div class="cstats">' + stats + '</div>' + (cardNote ? '<p class="cnote">' + cardNote + '</p>' : '');
+  const showCard = (badge: string, title: string, sub: string, stats: string, acts: CardAct[] = []) => {
+    const c = $('card'); c.innerHTML = '<div class="card-h"><div class="dbadge">' + badge + '</div><div><h3>' + esc(title) + '</h3><p>' + esc(sub) + '</p></div><button class="x" aria-label="Close">' + I.close + '</button></div>' + (stats ? '<div class="cstats">' + stats + '</div>' : '') + (cardNote ? '<p class="cnote">' + cardNote + '</p>' : '') +
+      (acts.length ? '<div class="cacts">' + acts.map((a, i) => '<button class="btn' + (a.primary ? ' primary' : '') + '" data-ai="' + i + '">' + a.icon + esc(a.label) + '</button>').join('') + '</div>' : '');
     cardNote = '';
     c.classList.remove('hidden'); (c.querySelector('.x') as HTMLButtonElement).onclick = hideCard;
+    c.querySelectorAll<HTMLButtonElement>('[data-ai]').forEach((b) => (b.onclick = () => acts[+b.dataset.ai!].fn()));
   };
   const aspectOfLines = (lines: number[][][]) => { let x = 0, y = 0; for (const l of lines) for (const c of l) { const a = dem.aspectAt(c[1], c[0]); if (a) { const m = Math.hypot(a.gx, a.gy) || 1; x += a.gx / m; y += a.gy / m; } }
     return x || y ? ((Math.atan2(x, y) * 180) / Math.PI + 360) % 360 : NaN; };
@@ -211,18 +222,25 @@ async function boot() {
     if (p.official) notes.push('Official map: ' + p.official + (p.official_lifts ? ' · ' + p.official_lifts : ''));
     if (au && au.inside_after_pct != null) notes.push('Lidar check: ' + au.inside_after_pct + '% inside the cleared run corridor' + (p.width_m ? ' · ~' + p.width_m + ' m wide' : '') + (au.snapped ? ' · re-centered on the cut' : ''));
     if (p.group === 'backcountry') notes.push('<b class="warn">Out of bounds in places: not patrolled, avalanche terrain.</b> Bogus Basin currently prohibits uphill traffic of any kind. Check the daily report before you go.');
+    const stt = name && p.type === 'downhill' ? v8?.statusFor('run', name) : null; if (stt?.note) notes.unshift(stt.note);
     cardNote = notes.join('<br>');
-    showCard(diffIcon(p.group === 'freeride' ? 'park' : p.group), name || 'Unnamed run', g.label + ' · ' + g.long + ' · ' + type,
+    const canRoute = !!name && p.type === 'downhill' && p.group !== 'backcountry' && !!v8?.router.targetsFor('run', name).length;
+    showCard(diffIcon(p.group === 'freeride' ? 'park' : p.group), name || 'Unnamed run', (stt?.html ? '' : '') + g.label + ' · ' + g.long + ' · ' + type,
       stat('Length', (len / 1609.344).toFixed(2), 'mi') + stat('Vertical', n0(Math.max(0, top - bot)), 'ft') + stat('Aspect', isNaN(asp) ? '–' : compass8(asp) + ' ' + Math.round(asp) + '°') +
-      stat('Avg slope', avg.toFixed(0) + '°') + stat('Max slope', mx.toFixed(0) + '°') + stat('Elevation', n0(top) + '–' + n0(bot), 'ft'));
+      stat('Avg slope', avg.toFixed(0) + '°') + stat('Max slope', mx.toFixed(0) + '°') + stat('Elevation', n0(top) + '–' + n0(bot), 'ft'),
+      canRoute ? [{ label: 'Directions', icon: I.route, primary: true, fn: () => v8!.routeTo({ kind: 'run', name }) }] : []);
+    if (stt?.html) $('card').querySelector('.card-h p')!.insertAdjacentHTML('afterbegin', stt.html + ' ');
   };
   const inspectLift = (f: any) => {
     const p = f.properties; const full = liftLines.find((l: any) => l.properties.name === p.name) ?? f; const q = full.properties;
     map.setFilter('lift-sel-glow', ['==', ['get', 'name'], p.name]); map.setFilter('trail-sel-glow', ['==', ['get', 'name'], '__none__']); probe.remove();
     const kind = q.type === 'magic_carpet' ? 'Surface lift' : (q.occupancy ? q.occupancy + '-seat chair' : 'Chairlift');
+    const stl = v8?.statusFor('lift', q.name); cardNote = stl?.note || '';
     showCard(I.lift, q.name, kind + (q.duration_min ? ' · ' + q.duration_min + ' min ride' : ''),
       stat('Length', (+q.length_mi || q.length_m / 1609.344).toFixed(2), 'mi') + stat('Vertical', n0(q.vertical_ft || 0), 'ft') + stat('Avg grade', (q.avg_slope_deg ?? 0).toFixed(0) + '°') +
-      stat('Top', n0(q.top_elev_ft || 0), 'ft') + stat('Base', n0(q.bottom_elev_ft || 0), 'ft') + stat('Seats', q.occupancy ? String(q.occupancy) : '–'));
+      stat('Top', n0(q.top_elev_ft || 0), 'ft') + stat('Base', n0(q.bottom_elev_ft || 0), 'ft') + stat('Seats', q.occupancy ? String(q.occupancy) : '–'),
+      v8?.router.targetsFor('lift', q.name).length ? [{ label: 'Directions', icon: I.route, primary: true, fn: () => v8!.routeTo({ kind: 'lift', name: q.name }) }] : []);
+    if (stl?.html) $('card').querySelector('.card-h p')!.insertAdjacentHTML('afterbegin', stl.html + ' ');
   };
   const inspectTerrain = (ll: maplibregl.LngLat) => {
     const e = dem.elevation(ll.lat, ll.lng), s = dem.slopeAt(ll.lat, ll.lng), a = dem.aspectAt(ll.lat, ll.lng);
@@ -231,9 +249,11 @@ async function boot() {
     probe.setLngLat(ll).addTo(map);
     const cls = slopeMeta.classes.find((c: any) => (s ?? 0) >= c.min && (s ?? 0) < c.max);
     showCard('<span class="dif" style="display:block;width:16px;height:16px;border-radius:5px;background:rgb(' + (cls?.rgba.slice(0, 3).join(',') ?? '255,255,255') + ')"></span>', 'Terrain', (cls?.name ?? '') + ' · ' + ll.lat.toFixed(5) + ', ' + ll.lng.toFixed(5),
-      stat('Elevation', n0(e * M2FT), 'ft') + stat('Slope', (s ?? 0).toFixed(0) + '°') + stat('Aspect', a ? compass8(a.aspect) + ' ' + Math.round(a.aspect) + '°' : '–'));
+      stat('Elevation', n0(e * M2FT), 'ft') + stat('Slope', (s ?? 0).toFixed(0) + '°') + stat('Aspect', a ? compass8(a.aspect) + ' ' + Math.round(a.aspect) + '°' : '–'),
+      v8 ? [{ label: 'Route here', icon: I.route, primary: true, fn: () => v8!.routeTo({ kind: 'point', name: 'Dropped pin', lat: ll.lat, lon: ll.lng }) }, { label: 'Meet here', icon: I.flag, fn: () => { v8!.setPin(ll.lat, ll.lng); hideCard(); } }] : []);
   };
   map.on('click', (e) => {
+    if (v8?.interceptClick(e.lngLat)) return;
     toggleViews(false); closeSheets();
     const bx: [maplibregl.PointLike, maplibregl.PointLike] = [[e.point.x - 12, e.point.y - 12], [e.point.x + 12, e.point.y + 12]];
     const lf = map.getLayer('lift-hit') && map.getLayoutProperty('lift-hit', 'visibility') !== 'none' ? map.queryRenderedFeatures(bx, { layers: ['lift-hit'] }) : [];
@@ -271,7 +291,7 @@ async function boot() {
     const r = $('aRecord'); r.classList.toggle('on', rec.state === 'recording');
     setAct('aRecord', rec.state === 'recording' ? I.pause : I.record, rec.state === 'recording' ? 'Pause' : rec.state === 'paused' ? 'Resume' : 'Record');
     $('aSave').classList.toggle('hidden', rec.state === 'idle' || rec.points.length < 2 || simOn);
-    $('aSim').classList.toggle('on', simOn); setAct('aSim', simOn ? I.stop : I.play, simOn ? 'Stop' : 'Simulate');
+    $('aSim').classList.toggle('hidden', !simOn); $('aSim').classList.toggle('on', simOn);
   };
   const hud = () => {
     const s = rec.stats();
@@ -293,7 +313,7 @@ async function boot() {
       if (f.heading != null && !isNaN(f.heading) && lastMph > 2) camBearing += angDiff(camBearing, f.heading) * (f.sim ? 0.18 : 0.35);
       map.easeTo({ center: [f.lon, f.lat], bearing: camBearing, pitch: 64, zoom: 16.2, duration: f.sim ? 230 : 900, easing: (t) => t, padding: { top: innerHeight * 0.28, bottom: 0, left: 0, right: 0 } });
     }
-    hud(); syncDock();
+    hud(); syncDock(); if (!f.sim) v8?.onFix();
   };
   const gpsCtl = new Gps((f) => { if (!sim?.running) onFix(f); }, (m) => { toast(m, 5000); gpsCtl.stop(); syncDock(); });
   const startFollow = () => { follow = true; camBearing = map.getBearing(); $('aFollow').classList.add('on'); if (lastFix) map.easeTo({ center: [lastFix.lon, lastFix.lat], zoom: 16.4, pitch: 70, duration: 900 }); };
@@ -320,6 +340,7 @@ async function boot() {
     rec.state = 'idle'; rec.points = []; keepAwake(false); toast('Run saved to history. ' + st.distanceMi.toFixed(2) + ' mi · ' + n0(st.verticalFt) + ' ft vert'); syncDock(); hud();
   };
   const stopSim = () => { sim?.stop(); sim = null; if (rec.state === 'recording') rec.pause(); syncDock(); };
+  $('sSim').onclick = () => { closeSheets(); if (!sim?.running) $('aSim').click(); };
   $('aSim').onclick = () => {
     if (sim?.running) { stopSim(); return; }
     if (gpsCtl.active) gpsCtl.stop();
@@ -369,8 +390,15 @@ async function boot() {
   };
   const renderHistory = () => {
     const list = loadSessions().slice().reverse(); const body = $('histBody');
-    if (!list.length) { body.innerHTML = '<div class="empty">No saved runs yet. Tap <b>Record</b> on the mountain, or try <b>Simulate</b> and save it.</div>'; return; }
-    body.innerHTML = list.map((s) => '<div class="run" data-id="' + esc(s.id) + '"><div class="run-h"><b>' + esc(s.name) + '</b><span>' + fmtTime(s.stats.durationS) + '</span></div>' +
+    const day0 = new Date(); day0.setHours(0, 0, 0, 0);
+    const today = list.filter((s) => !s.simulated && s.startedAt >= day0.getTime());
+    const live = rec.state !== 'idle' && !rec.simulated ? rec.stats() : null;
+    const tv = today.reduce((a, s) => a + s.stats.verticalFt, 0) + (live?.verticalFt ?? 0), td = today.reduce((a, s) => a + s.stats.distanceMi, 0) + (live?.distanceMi ?? 0);
+    const tm = Math.max(0, ...today.map((s) => s.stats.maxMph), live?.maxMph ?? 0), tt = today.reduce((a, s) => a + s.stats.durationS, 0) + (live ? rec.elapsedS() : 0);
+    const todayHtml = '<h3 style="margin-top:6px">Today</h3><div class="today"><div><span>Vertical</span><b>' + n0(tv) + '<small>ft</small></b></div><div><span>Distance</span><b>' + td.toFixed(1) + '<small>mi</small></b></div><div><span>Top speed</span><b>' + Math.round(tm) + '<small>mph</small></b></div>' +
+      '<div><span>Sessions</span><b>' + (today.length + (live ? 1 : 0)) + '</b></div><div><span>Time</span><b>' + fmtTime(tt) + '</b></div><div><span>Season</span><b>' + n0(list.filter((s) => !s.simulated).reduce((a, s) => a + s.stats.verticalFt, 0)) + '<small>ft</small></b></div></div>' + (list.length ? '<h3>Saved runs</h3>' : '');
+    if (!list.length) { body.innerHTML = todayHtml + '<div class="empty">No saved runs yet. Tap <b>Record</b> on the mountain, or try <b>Simulate a run</b> in Settings.</div>'; return; }
+    body.innerHTML = todayHtml + list.map((s) => '<div class="run" data-id="' + esc(s.id) + '"><div class="run-h"><b>' + esc(s.name) + '</b><span>' + fmtTime(s.stats.durationS) + '</span></div>' +
       '<div class="run-s"><span>' + s.stats.maxMph.toFixed(0) + '<em>max mph</em></span><span>' + s.stats.avgMph.toFixed(0) + '<em>avg</em></span><span>' + s.stats.distanceMi.toFixed(2) + '<em>mi</em></span><span>' + n0(s.stats.verticalFt) + '<em>ft vert</em></span></div>' +
       chart(s) + '<div class="row-btns"><button class="btn" data-a="replay">' + I.replay + 'Replay</button><button class="btn" data-a="gpx">' + I.download + 'GPX</button><button class="btn danger" data-a="del">' + I.trash + '</button></div></div>').join('');
     body.querySelectorAll<HTMLButtonElement>('button[data-a]').forEach((b) => (b.onclick = () => {
@@ -400,6 +428,8 @@ async function boot() {
   map.once('load', () => {
     addPillImages(map); applyGroups(); applySun(+$<HTMLInputElement>('lSun').value); document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'); syncChrome(); syncDock();
     VIEWS[0].go();
+    installV8({ map, toast, getFix: () => lastFix && !lastFix.sim ? lastFix : null, startLocate: (f) => { if (!gpsCtl.active) { if (sim?.running) stopSim(); gpsCtl.start(); toast('Finding your location…'); } if (f) startFollow(); syncDock(); },
+      openSheet, closeSheets, hideCard, mobile, showCard }).then((x) => { v8 = x; (window as any).bb3d.v8 = x; }).catch((e) => console.warn('v8 features failed', e));
     let done = false; const finish = () => { if (done) return; done = true; $('loading').classList.add('done'); document.body.classList.add('ready'); };
     map.once('idle', finish); window.setTimeout(finish, 9000);
   });

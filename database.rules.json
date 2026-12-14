@@ -1,0 +1,58 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "groups": {
+      "$code": {
+        ".validate": "$code.matches(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/)",
+        "meta": {
+          ".read": "auth != null",
+          ".write": "auth != null && (!data.exists() || (data.child('by').val() === auth.uid && !newData.exists()))",
+          ".validate": "newData.hasChildren(['createdAt','exp','by']) && newData.child('by').val() === auth.uid && newData.child('createdAt').isNumber() && newData.child('createdAt').val() <= now + 60000 && newData.child('exp').isNumber() && newData.child('exp').val() > now && newData.child('exp').val() <= now + 86400000"
+        },
+        "members": {
+          ".read": "auth != null && root.child('groups/' + $code + '/meta/exp').val() > now",
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child('groups/' + $code + '/meta/exp').val() > now",
+            ".validate": "newData.hasChildren(['name','color','t','exp']) && newData.child('exp').val() <= root.child('groups/' + $code + '/meta/exp').val()",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 24"
+            },
+            "color": {
+              ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-f]{6}$/)"
+            },
+            "lat": {
+              ".validate": "newData.isNumber() && newData.val() > 43.69 && newData.val() < 43.85"
+            },
+            "lon": {
+              ".validate": "newData.isNumber() && newData.val() > -116.24 && newData.val() < -115.94"
+            },
+            "acc": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 5000"
+            },
+            "spd": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 60"
+            },
+            "t": {
+              ".validate": "newData.isNumber() && newData.val() <= now + 60000"
+            },
+            "exp": {
+              ".validate": "newData.isNumber() && newData.val() > now"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "pin": {
+          ".read": "auth != null && root.child('groups/' + $code + '/meta/exp').val() > now",
+          ".write": "auth != null && root.child('groups/' + $code + '/members/' + auth.uid).exists() && root.child('groups/' + $code + '/meta/exp').val() > now",
+          ".validate": "newData.hasChildren(['lat','lon','label','by','t','exp']) && newData.child('by').val() === auth.uid && newData.child('lat').val() > 43.69 && newData.child('lat').val() < 43.85 && newData.child('lon').val() > -116.24 && newData.child('lon').val() < -115.94 && newData.child('label').isString() && newData.child('label').val().length <= 40 && newData.child('exp').val() <= root.child('groups/' + $code + '/meta/exp').val()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    }
+  }
+}

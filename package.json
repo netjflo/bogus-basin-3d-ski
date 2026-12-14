@@ -13,7 +13,9 @@
   },
   "dependencies": {
     "cesium": "^1.148.1",
-    "maplibre-gl": "^5.24.1"
+    "firebase": "^11.10.0",
+    "maplibre-gl": "^5.24.1",
+    "qrcode-generator": "^2.0.4"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

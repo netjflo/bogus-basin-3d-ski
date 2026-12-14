@@ -20,7 +20,8 @@
 
   <header class="tl">
     <button id="brand" class="pill glass brand" aria-label="Camera views"><span class="mark" id="brandMark"></span><span class="title">Bogus Basin</span><span class="chev" id="brandChev"></span></button>
-    <div class="badge glass" id="badge"><span id="bElev">–</span><i></i><span id="bHdg">N</span></div>
+    <div class="hrow"><div class="badge glass" id="badge"><span id="bElev">–</span><i></i><span id="bHdg">N</span></div>
+    <button class="badge glass wxpill hidden" id="wxPill" aria-label="Mountain conditions"></button></div>
   </header>
   <div id="views" class="pop glass hidden"><div class="pop-h">Fly to</div><div id="viewList" class="vlist"></div></div>
 
@@ -28,8 +29,10 @@
     <button id="tCompass" class="sbtn" aria-label="Reset north" title="Reset north"></button>
     <button id="tTable" class="sbtn" aria-label="Tabletop view" title="Reset to tabletop view"></button>
     <button id="tPitch" class="sbtn txt" aria-label="Toggle 3D" title="Toggle 3D">2D</button>
+    <button id="tSlope" class="sbtn" aria-label="Slope angle shading" title="Slope angle shading"></button>
     <button class="sbtn" data-panel="layers" aria-label="Layers" title="Layers"></button>
-    <button class="sbtn" data-panel="history" aria-label="Run history" title="Run history"></button>
+    <button class="sbtn" data-panel="history" aria-label="Runs and day stats" title="Runs and day stats"></button>
+    <button class="sbtn" data-panel="wx" aria-label="Conditions" title="Conditions and lifts"></button>
     <button class="sbtn" data-panel="settings" aria-label="Settings" title="Settings"></button>
   </nav>
 
@@ -49,17 +52,18 @@
       <div id="tStatus" class="tstatus"></div>
     </div>
     <nav class="actions glass">
-      <button id="aGps" class="act"><i></i><span>GPS</span></button>
+      <button id="aGps" class="act"><i></i><span>Locate</span></button>
       <button id="aFollow" class="act hidden"><i></i><span>Follow</span></button>
       <button id="aRecord" class="act rec"><i></i><span>Record</span></button>
       <button id="aSave" class="act hidden"><i></i><span>Save</span></button>
-      <button id="aSim" class="act"><i></i><span>Simulate</span></button>
-      <button id="aSlope" class="act"><i></i><span>Slope</span></button>
+      <button id="aSim" class="act hidden"><i></i><span>Stop</span></button>
+      <button id="aGo" class="act" data-panel="go"><i></i><span>Directions</span></button>
+      <button id="aGroup" class="act" data-panel="group"><i></i><span>Friends</span><b class="dotc hidden" id="grpCount"></b></button>
     </nav>
   </section>
 
   <aside id="panel-layers" class="sheet glass">
-    <div class="sheet-head"><h2>Layers</h2><button class="x" aria-label="Close"></button></div>
+    <div class="grab"></div><div class="sheet-head"><h2>Layers</h2><button class="x" aria-label="Close"></button></div>
     <h3>Map</h3>
     <div class="seg wide" id="baseSeg"><button data-base="sat" class="on">Satellite</button><button data-base="topo">Topo</button><button data-base="earth">Google Earth</button></div>
     <label class="tgl"><span>Tabletop focus</span><input type="checkbox" id="lTable" checked /><i></i></label>
@@ -77,22 +81,46 @@
     <label class="tgl"><span>Hillshade relief</span><input type="checkbox" id="lHill" checked /><i></i></label>
     <label class="rng"><span>3D exaggeration</span><input type="range" id="lExag" min="1" max="2.2" step="0.05" value="1.3" /><output id="lExagOut">1.30×</output></label>
   </aside>
-  <aside id="panel-history" class="sheet glass"><div class="sheet-head"><h2>Runs</h2><button class="x" aria-label="Close"></button></div><div id="histBody"></div></aside>
+  <aside id="panel-history" class="sheet glass"><div class="grab"></div><div class="sheet-head"><h2>Runs</h2><button class="x" aria-label="Close"></button></div><div id="histBody"></div></aside>
   <aside id="panel-settings" class="sheet glass">
-    <div class="sheet-head"><h2>Settings</h2><button class="x" aria-label="Close"></button></div>
+    <div class="grab"></div><div class="sheet-head"><h2>Settings</h2><button class="x" aria-label="Close"></button></div>
     <h3>Google Earth 3D</h3>
     <p class="muted">Optional. Paste a Google Maps Platform key with the Map Tiles API enabled to open Google Photorealistic 3D Tiles. The key is stored only on this device.</p>
     <input id="gKey" type="password" placeholder="Google Maps API key" autocomplete="off" spellcheck="false" />
     <div class="row-btns"><button id="gSave" class="btn primary">Save &amp; open</button><button id="gClear" class="btn">Remove</button></div>
     <h3>Simulation</h3>
     <label class="sel"><span>Route</span><select id="simRoute"></select></label>
+    <button id="sSim" class="btn wide"></button>
     <label class="sel"><span>Playback</span><select id="simSpeed"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
     <h3>Recording</h3>
     <label class="tgl"><span>Keep screen awake</span><input type="checkbox" id="sWake" checked /><i></i></label>
     <p class="muted small">Trails &amp; lifts © OpenStreetMap contributors. Elevation USGS 3DEP via AWS Terrain Tiles. Imagery © Esri, Maxar, Earthstar Geographics. Not an official Bogus Basin product. Obey signage and closures.</p>
   </aside>
 
+  <aside id="panel-go" class="sheet glass">
+    <div class="grab"></div><div class="sheet-head"><h2>Directions</h2><button class="x" aria-label="Close"></button></div>
+    <div class="field">
+      <div class="frow"><span class="fdot from"></span><div class="seg wide" id="goFrom"><button data-from="gps" class="on">My location</button><button data-from="lodge">Base lodge</button><button data-from="pick">Pick on map</button></div></div>
+      <div class="frow"><span class="fdot to"></span><div class="search"><input id="goTo" placeholder="Run, lift, lodge or friend" autocomplete="off" spellcheck="false" /><button id="goPin" class="btn icon" title="Drop a pin on the map" aria-label="Drop a pin"></button></div></div>
+      <div id="goSug" class="sug hidden"></div>
+    </div>
+    <h3>Comfort</h3>
+    <div class="seg wide lv" id="goLevel"><button data-lv="green">Greens</button><button data-lv="blue">Up to blue</button><button data-lv="black" class="on">Up to black</button><button data-lv="double">Expert</button></div>
+    <label class="tgl" id="goOpenRow"><span>Open terrain only <small id="goOpenNote"></small></span><input type="checkbox" id="goOpen" checked /><i></i></label>
+    <label class="tgl"><span>Avoid terrain parks</span><input type="checkbox" id="goPark" checked /><i></i></label>
+    <div id="goResult"></div>
+  </aside>
+  <aside id="panel-group" class="sheet glass">
+    <div class="grab"></div><div class="sheet-head"><h2>Friends</h2><button class="x" aria-label="Close"></button></div>
+    <div id="grpBody"></div>
+  </aside>
+  <aside id="panel-wx" class="sheet glass">
+    <div class="grab"></div><div class="sheet-head"><h2>Conditions</h2><button class="x" aria-label="Close"></button></div>
+    <div id="wxBody"><div class="empty">Loading mountain weather…</div></div>
+  </aside>
+
   <div id="card" class="card glass hidden"></div>
+  <div id="pickHint" class="hint glass hidden"></div>
   <div id="gstage" class="gstage hidden"><div id="gview"></div><button id="gClose" class="pill glass gclose"></button></div>
   <div id="toast" class="toast glass hidden"></div>
   <div id="loading" class="loading"><div class="ring"></div><p>Loading Bogus Basin in 3D</p></div>

@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # refresh the published lift + trail status (scripts/fetch-status.mjs) about every 20 minutes,
+  # 7 AM to 10 PM Mountain Standard Time (14:00-05:00 UTC)
+  schedule:
+    - cron: '*/20 14-23 * * *'
+    - cron: '*/20 0-4 * * *'
 
 permissions:
   contents: read
@@ -25,6 +30,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run verify
+      - name: Fetch Bogus Basin lift and trail status
+        run: node scripts/fetch-status.mjs
+        continue-on-error: true
       - run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

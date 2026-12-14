@@ -65,12 +65,15 @@ export const Wk = (w: [number, number, number, number], k = 1, id = ''): Express
 const LW = (id: string) => Wk(LINE_WIDTHS[id], 1, id);
 /** pitch 0 -> 0.9, pitch >= 60 -> 1 (smoothstep) */
 export const pitchK = (pitch: number) => { const t = Math.min(1, Math.max(0, pitch / 60)); return 0.9 + 0.1 * t * t * (3 - 2 * t); };
+export const SNOW_DIM = 0.6;
 export function applyLineScale(map: MLMap, pitch: number) {
   const k = pitchK(pitch);
   for (const id of Object.keys(LINE_WIDTHS)) if (map.getLayer(id)) map.setPaintProperty(id, 'line-width', Wk(LINE_WIDTHS[id], k, id));
   // Blender-painted run corridors: a touch quieter straight down, where they cover the most screen
   const t = Math.min(1, pitch / 50);
-  if (map.getLayer('run-snow')) map.setPaintProperty('run-snow', 'raster-opacity', ['interpolate', ['linear'], ['zoom'], 12, 0.32 + 0.08 * t, 14, 0.52 + 0.1 * t, 16.5, 0.68 + 0.1 * t]);
+  // v8: ~40% quieter than v7 (x0.6 opacity, brightness capped at 0.84) so the paint melts into the imagery
+  const S = SNOW_DIM;
+  if (map.getLayer('run-snow')) map.setPaintProperty('run-snow', 'raster-opacity', ['interpolate', ['linear'], ['zoom'], 12, (0.32 + 0.08 * t) * S, 14, (0.52 + 0.1 * t) * S, 16.5, (0.68 + 0.1 * t) * S]);
 }
 const W = (a: number, b: number, c: number, d: number): ExpressionSpecification => ['interpolate', ['exponential', 1.6], ['zoom'], 12, a, 14, b, 16, c, 18.5, d];
 export const MAJOR_POIS = ['Shafer Butte', 'Deer Point', 'Pioneer Lodge', 'J. R. Simplot Lodge', 'Frontier Point Nordic Lodge'];
@@ -107,6 +110,7 @@ export function buildStyle(d: StyleData): StyleSpecification {
       pois: { type: 'geojson', data: d.pois },
       track: { type: 'geojson', data: EMPTY },
       replay: { type: 'geojson', data: EMPTY },
+      route: { type: 'geojson', data: EMPTY },
     },
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': '#18202b' } },
@@ -125,7 +129,7 @@ export function buildStyle(d: StyleData): StyleSpecification {
 
       // tabletop focus: subdued, cooler surroundings with a feathered edge and a soft rim
       // painted run corridors, rendered in Blender over the lidar mesh from the smoothed centrelines + width model
-      { id: 'run-snow', type: 'raster', source: 'run-snow', paint: { 'raster-opacity': 0.76, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } },
+      { id: 'run-snow', type: 'raster', source: 'run-snow', paint: { 'raster-opacity': 0.46, 'raster-brightness-max': 0.84, 'raster-contrast': -0.04, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } },
       { id: 'mask-fill', type: 'fill', source: 'mask', paint: { 'fill-color': '#0e1826', 'fill-opacity': ['min', 0.66, ['*', ['get', 'o'], 1.65]], 'fill-antialias': false } },
       { id: 'rim-glow', type: 'line', source: 'boundary', layout: { 'line-join': 'round' }, paint: { 'line-color': '#cfe6ff', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 6, 16, 18], 'line-blur': ['interpolate', ['linear'], ['zoom'], 12, 5, 16, 14], 'line-opacity': 0.2 } },
       { id: 'rim', type: 'line', source: 'boundary', layout: { 'line-join': 'round' }, paint: { 'line-color': 'rgba(225, 238, 255, 0.5)', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1, 16, 1.6] } },
@@ -158,6 +162,11 @@ export function buildStyle(d: StyleData): StyleSpecification {
         paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.6, 1.1, 18, 2.6], 'circle-color': '#ffffff', 'circle-stroke-color': '#e8334f', 'circle-stroke-width': 0.9, 'circle-pitch-alignment': 'map' } },
       { id: 'lift-hit', type: 'line', source: 'lifts', filter: LINE, paint: { 'line-color': '#000', 'line-width': 22, 'line-opacity': 0 } },
 
+      // v8 directions: soft white halo, luminous core, lifts dashed
+      { id: 'route-halo', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': W(9, 12, 18, 30), 'line-blur': 6, 'line-opacity': 0.38 } },
+      { id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0b1324', 'line-width': W(4.6, 6.2, 9, 15), 'line-opacity': 0.75 } },
+      { id: 'route-line', type: 'line', source: 'route', filter: ['!=', ['get', 'k'], 'lift'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#7fe3ff', 'line-width': W(2.6, 3.8, 6, 10) } },
+      { id: 'route-lift', type: 'line', source: 'route', filter: ['==', ['get', 'k'], 'lift'], layout: { 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': '#ffd479', 'line-width': W(2.6, 3.8, 6, 10), 'line-dasharray': [1.2, 1.1] } },
       // recorded / replayed tracks
       { id: 'track-glow', type: 'line', source: 'track', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': speedColor, 'line-width': W(8, 10, 16, 26), 'line-blur': 7, 'line-opacity': 0.55 } },
       { id: 'track-core', type: 'line', source: 'track', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': speedColor, 'line-width': W(2.4, 3.4, 5.5, 9) } },

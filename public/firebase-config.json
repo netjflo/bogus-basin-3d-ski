@@ -1,0 +1,8 @@
+{
+  "_readme": "Friend groups: paste your Firebase web app config here (apiKey, authDomain, databaseURL, projectId, appId). See README > Friend groups setup. Leave empty to keep groups off.",
+  "apiKey": "",
+  "authDomain": "",
+  "databaseURL": "",
+  "projectId": "",
+  "appId": ""
+}
