@@ -130,50 +130,6 @@ async function boot() {
   };
   map.on('pitch', liftLabelMode); map.on('load', liftLabelMode); map.on('style.load', liftLabelMode);
   $<HTMLInputElement>('lLabels').addEventListener('change', () => { liftMode = ''; liftLabelMode(); });
-  // v9.1: keep labels out from under the UI chrome (header, right rail, dock, telemetry, open sheets and cards).
-  // MapLibre has no collision inset, so after each placement we find labels rendered beneath chrome and hide
-  // those features; lift names (lower priority) are hidden before lodges/summits, which are only hidden if
-  // every anchor is covered. Re-evaluated when the camera settles or panels open/close.
-  const CHROME = ['#brand', '#badge', '#wxPill', '#stack', '#dock', '#telemetry', '.sheet.open', '#card', '#views:not(.hidden)', '#legend.on', '#intro'];
-  const CHROME_LAYERS = ['lift-label', 'lift-label-top', 'poi-minor', 'trail-label', 'nordic-label', 'contour-label', 'poi-major'];
-  const chromeBase: Record<string, any> = {}; const chromeHidden: Record<string, Set<string>> = {}; let chromeBusy = false; let chromeTimer = 0;
-  const chromeRects = () => { const mr = map.getContainer().getBoundingClientRect(); const out: [number, number, number, number][] = [];
-    for (const sel of CHROME) for (const el of Array.from(document.querySelectorAll<HTMLElement>(sel))) {
-      const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity < 0.05) continue;
-      const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) continue;
-      // ignore full-screen containers that are merely wrappers
-      if (r.width > innerWidth * 0.95 && r.height > innerHeight * 0.95) continue;
-      if (r.right < mr.left || r.left > mr.right || r.bottom < mr.top || r.top > mr.bottom) continue;
-      out.push([r.left - mr.left - 3, r.top - mr.top - 3, r.right - mr.left + 3, r.bottom - mr.top + 3]);
-    } return out; };
-  const applyChrome = () => {
-    if (chromeBusy) return; chromeBusy = true; let changed = false;
-    try {
-      for (const id of CHROME_LAYERS) if (map.getLayer(id) && !(id in chromeBase)) { chromeBase[id] = map.getFilter(id) ?? null; chromeHidden[id] = new Set(); }
-      const rects = chromeRects(); changed = false;
-      for (const id of CHROME_LAYERS) { if (!map.getLayer(id)) continue;
-        const names = new Set<string>();
-        if (map.getLayoutProperty(id, 'visibility') !== 'none') for (const [x0, y0, x1, y1] of rects) {
-          for (const f of map.queryRenderedFeatures([[Math.max(0, x0), Math.max(0, y0)], [Math.min(innerWidth, x1), Math.min(innerHeight, y1)]], { layers: [id] })) { const n = f.properties?.name; if (n != null) names.add(String(n)); }
-        }
-        const prev = chromeHidden[id];
-        // accumulate while moving is settled: start from current hidden set, add new ones; reset happens on movestart
-        const merged = new Set([...prev, ...names]);
-        if (merged.size !== prev.size) { chromeHidden[id] = merged; changed = true;
-          const base = chromeBase[id]; const ex = ['!', ['in', ['get', 'name'], ['literal', [...merged]]]];
-          map.setFilter(id, (base ? ['all', base, ex] : ex) as any); }
-      }
-      if (changed) window.setTimeout(() => { chromeBusy = false; applyChrome(); }, 120);
-    } finally { if (!changed) chromeBusy = false; }
-  };
-  const resetChrome = () => { for (const id of CHROME_LAYERS) if (map.getLayer(id) && chromeHidden[id]?.size) { chromeHidden[id] = new Set(); map.setFilter(id, chromeBase[id] ?? null); } };
-  let chromeSettle = 0;
-  const scheduleChrome = (reset: boolean) => { window.clearTimeout(chromeSettle); chromeSettle = window.setTimeout(() => { if (reset) resetChrome(); window.setTimeout(applyChrome, 60); }, 80); };
-  map.on('idle', () => scheduleChrome(false));
-  map.on('moveend', () => scheduleChrome(true));
-  map.on('pitchend', () => scheduleChrome(true));
-  new MutationObserver(() => scheduleChrome(true)).observe(document.body, { attributes: true, subtree: true, attributeFilter: ['class'] });
-  window.addEventListener('resize', () => scheduleChrome(true));
  map.on('load', relines); map.on('style.load', relines);
   $('tCompass').onclick = () => map.easeTo({ bearing: 0, duration: 700 });
   $('tTable').innerHTML = I.cube;

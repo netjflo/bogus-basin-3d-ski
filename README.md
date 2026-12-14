@@ -50,6 +50,11 @@ Data: trails and lifts © OpenStreetMap contributors (ODbL). Elevation from USGS
 - **Painted snow corridors.** Blender 4.5 renders a groomed-snow material over the 2 m lidar mesh, top-down and orthographic, with sun and sky light (snow_bake.py). snow_comp.py combines that render with a feathered alpha mask built from the same smoothed centrelines and width model, so the vector lines sit centred on the corridors. The output is data/run-snow.webp: 4453 x 3661 px at 1.6 m mercator (about 1.15 m ground) per pixel, about 320 KB. It replaces the vector ribbon fill and has a Layers toggle, "Painted run corridors".
 - v6 is kept on branch v6-backup and tag v6.
 
+## v9.2: lag fix, snow paint restored, #91 Deer Point realigned
+- **Lag.** Removed the v9.1 UI-chrome label hiding. After every settle it ran queryRenderedFeatures over each chrome rectangle on 7 label layers and rewrote their filters; with terrain on, those queries read back the terrain coordinate buffer from the GPU (readPixels), and one CPU profile of a pan on a 4x-throttled mobile viewport showed about 13.9k samples there versus about 80 in v8. Labels can now sit under panels again, as in v8. Also removed the v9 frost-grain overlay (a mix-blend-mode layer on every glass panel).
+- **Snow paint.** Restored the v7 corridor strength (SNOW_DIM 1, no brightness cap). v8's 40% dimming plus the 0.84 brightness cap made the painted corridors read as grey and, on narrow runs, as missing.
+- **#91 Deer Point.** Moved onto the graded road cut visible in the lidar hillshade and satellite imagery. It passes through 43.75906, -116.09094 (within 0.2 m). It still starts at its junction with #144 Cabin Traverse and now ends where the cut meets Nugget Cat Track, instead of at Alpine. The snow mask, ribbon and routing graph were rebuilt for the new line.
+
 ## v9: quieter labels, custom markers, opening flyover
 
 - Lodge and lift labels redesigned: the dark pill tags are gone. Lodges and summits use small warm-white glyphs with haloed Regular type; lift names are set in small tracked capitals along the lift line in flat views and at the top terminal when tilted. Labels fade in by zoom, keep collision and terrain occlusion, and stay tappable (lodges and summits open a place card with Directions).

@@ -65,13 +65,13 @@ export const Wk = (w: [number, number, number, number], k = 1, id = ''): Express
 const LW = (id: string) => Wk(LINE_WIDTHS[id], 1, id);
 /** pitch 0 -> 0.9, pitch >= 60 -> 1 (smoothstep) */
 export const pitchK = (pitch: number) => { const t = Math.min(1, Math.max(0, pitch / 60)); return 0.9 + 0.1 * t * t * (3 - 2 * t); };
-export const SNOW_DIM = 0.6;
+export const SNOW_DIM = 1; // v9.2: restore the v7 painted-corridor strength (v8's 0.6 dimming read as missing paint)
 export function applyLineScale(map: MLMap, pitch: number) {
   const k = pitchK(pitch);
   for (const id of Object.keys(LINE_WIDTHS)) if (map.getLayer(id)) map.setPaintProperty(id, 'line-width', Wk(LINE_WIDTHS[id], k, id));
   // Blender-painted run corridors: a touch quieter straight down, where they cover the most screen
   const t = Math.min(1, pitch / 50);
-  // v8: ~40% quieter than v7 (x0.6 opacity, brightness capped at 0.84) so the paint melts into the imagery
+  // v9.2: v7 opacity restored
   const S = SNOW_DIM;
   if (map.getLayer('run-snow')) map.setPaintProperty('run-snow', 'raster-opacity', ['interpolate', ['linear'], ['zoom'], 12, (0.32 + 0.08 * t) * S, 14, (0.52 + 0.1 * t) * S, 16.5, (0.68 + 0.1 * t) * S]);
 }
@@ -132,7 +132,7 @@ export function buildStyle(d: StyleData): StyleSpecification {
 
       // tabletop focus: subdued, cooler surroundings with a feathered edge and a soft rim
       // painted run corridors, rendered in Blender over the lidar mesh from the smoothed centrelines + width model
-      { id: 'run-snow', type: 'raster', source: 'run-snow', paint: { 'raster-opacity': 0.46, 'raster-brightness-max': 0.84, 'raster-contrast': -0.04, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } },
+      { id: 'run-snow', type: 'raster', source: 'run-snow', paint: { 'raster-opacity': 0.76, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } },
       { id: 'mask-fill', type: 'fill', source: 'mask', paint: { 'fill-color': '#0e1826', 'fill-opacity': ['min', 0.66, ['*', ['get', 'o'], 1.65]], 'fill-antialias': false } },
       { id: 'rim-glow', type: 'line', source: 'boundary', layout: { 'line-join': 'round' }, paint: { 'line-color': '#cfe6ff', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 6, 16, 18], 'line-blur': ['interpolate', ['linear'], ['zoom'], 12, 5, 16, 14], 'line-opacity': 0.2 } },
       { id: 'rim', type: 'line', source: 'boundary', layout: { 'line-join': 'round' }, paint: { 'line-color': 'rgba(225, 238, 255, 0.5)', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1, 16, 1.6] } },

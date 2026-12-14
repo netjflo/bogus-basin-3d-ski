@@ -284,10 +284,6 @@ input[type=password], input[type=text] { width: 100%; max-width: none; height: 4
 /* friend dot: same ring weight as you-are-here */
 .fm .fd { border-width: 2.5px; box-shadow: 0 1px 2px rgba(0,0,0,.35), 0 4px 14px rgba(0,0,0,.4); }
 .fm .fl { font-weight: 640; letter-spacing: .01em; border: 1px solid rgba(255,255,255,.08); }
-/* frost grain on glass surfaces (Blender noise tile, very light) */
-.glass::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: .035; mix-blend-mode: overlay;
-  background-image: url('../markers/frost-grain.png'); background-size: 128px 128px; }
-
 /* v9 opening flyover controls */
 .intro { position: fixed; z-index: 26; left: 50%; bottom: calc(var(--sb) + 92px); transform: translate(-50%, 10px); display: flex; align-items: center; gap: 6px;
   padding: 5px 6px 5px 14px; border-radius: 22px; opacity: 0; pointer-events: none; transition: opacity .45s var(--soft), transform .55s var(--spring); }
