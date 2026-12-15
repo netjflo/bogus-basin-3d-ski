@@ -1,5 +1,5 @@
 // v8 features: directions, friend groups, conditions + live lift status.
-import maplibregl from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
 import { I, diffIcon } from './icons';
 import { haversine } from './dem';
 import { Router, StatusIndex, fmtDur, type Graph, type Prefs, type Route, type StatusFile } from './router';

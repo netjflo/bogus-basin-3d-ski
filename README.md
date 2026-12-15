@@ -50,6 +50,14 @@ Data: trails and lifts © OpenStreetMap contributors (ODbL). Elevation from USGS
 - **Painted snow corridors.** Blender 4.5 renders a groomed-snow material over the 2 m lidar mesh, top-down and orthographic, with sun and sky light (snow_bake.py). snow_comp.py combines that render with a feathered alpha mask built from the same smoothed centrelines and width model, so the vector lines sit centred on the corridors. The output is data/run-snow.webp: 4453 x 3661 px at 1.6 m mercator (about 1.15 m ground) per pixel, about 320 KB. It replaces the vector ribbon fill and has a Layers toggle, "Painted run corridors".
 - v6 is kept on branch v6-backup and tag v6.
 
+## v9.3: speed pass (MapLibre 6.22) and cheap label hiding under panels
+- **MapLibre GL JS 5.24.1 -> 6.22.0.** v6 replaces terrain picking's GPU readback with a CPU raycast, which removes the main-thread stalls on 3D terrain. Imports are namespace imports, the intro uses getCameraTargetElevation, marker images load through setMissingStyleImageResolver, and the Vite build copies maplibre-gl-worker.mjs and maplibre-gl-shared.mjs into assets/.
+- **pixelRatio capped at 2** on very high-density screens.
+- **GeoJSON sources maxzoom 14** (overzoomed above that).
+- **Labels under UI panels hidden again, cheaply.** No idle trigger, never while moving, 250 ms settle, one queryRenderedFeatures per panel covering all label layers, at most 3 passes per settle. About 5 lookups per pan (10 on the first settle), none while moving; v9.1 did 120-210 per gesture.
+- **run-snow.webp capped at 4096 px wide** (4453x3661 -> 4096x3367) so older Android GPUs under MAX_TEXTURE_SIZE 4096 can load it. Same corner coordinates, so georeferencing is unchanged.
+- Not applied (need approval): antialias off, pixelRatio below 2, further image downscaling, hillshade removal, fadeDuration 0, blur cuts.
+
 ## v9.2: lag fix, snow paint restored, #91 Deer Point realigned
 - **Lag.** Removed the v9.1 UI-chrome label hiding. After every settle it ran queryRenderedFeatures over each chrome rectangle on 7 label layers and rewrote their filters; with terrain on, those queries read back the terrain coordinate buffer from the GPU (readPixels), and one CPU profile of a pan on a 4x-throttled mobile viewport showed about 13.9k samples there versus about 80 in v8. Labels can now sit under panels again, as in v8. Also removed the v9 frost-grain overlay (a mix-blend-mode layer on every glass panel).
 - **Snow paint.** Restored the v7 corridor strength (SNOW_DIM 1, no brightness cap). v8's 40% dimming plus the 0.84 brightness cap made the painted corridors read as grey and, on narrow runs, as missing.

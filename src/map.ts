@@ -100,20 +100,20 @@ export function buildStyle(d: StyleData): StyleSpecification {
       hs: { type: 'raster-dem', tiles: ['bbdem://{z}/{x}/{y}'], tileSize: 256, maxzoom: 16, encoding: 'terrarium' },
       'relief-ao': { type: 'image', url: './data/relief-ao.webp', coordinates: [[b.west, b.north], [b.east, b.north], [b.east, b.south], [b.west, b.south]] },
       'relief-sun': { type: 'image', url: './data/relief-sun.webp', coordinates: [[b.west, b.north], [b.east, b.north], [b.east, b.south], [b.west, b.south]] },
-      contours: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }, // v9: loaded lazily (2.1 MB; invisible below z 13.6)
+      contours: { type: 'geojson', maxzoom: 14, data: { type: 'FeatureCollection', features: [] } }, // v9: loaded lazily (2.1 MB; invisible below z 13.6)
       slope: { type: 'image', url: './data/bogus-slope-overlay.png', coordinates: [[b.west, b.north], [b.east, b.north], [b.east, b.south], [b.west, b.south]] },
-      trails: { type: 'geojson', data: d.trails, attribution: 'Trails & lifts © OpenStreetMap contributors' },
-      ribbons: { type: 'geojson', data: d.ribbons },
+      trails: { type: 'geojson', maxzoom: 14, data: d.trails, attribution: 'Trails & lifts © OpenStreetMap contributors' },
+      ribbons: { type: 'geojson', maxzoom: 14, data: d.ribbons },
       'run-snow': { type: 'image', url: './data/run-snow.webp', coordinates: [[SNOW_BOUNDS.west, SNOW_BOUNDS.north], [SNOW_BOUNDS.east, SNOW_BOUNDS.north], [SNOW_BOUNDS.east, SNOW_BOUNDS.south], [SNOW_BOUNDS.west, SNOW_BOUNDS.south]] },
-      mask: { type: 'geojson', data: './data/bogus-mask.geojson' },
-      boundary: { type: 'geojson', data: './data/bogus-boundary.geojson' },
-      lifts: { type: 'geojson', data: d.lifts },
-      liftlabels: { type: 'geojson', data: d.liftLabels },
-      liftlines: { type: 'geojson', data: d.liftLines },
-      pois: { type: 'geojson', data: d.pois },
-      track: { type: 'geojson', data: EMPTY },
-      replay: { type: 'geojson', data: EMPTY },
-      route: { type: 'geojson', data: EMPTY },
+      mask: { type: 'geojson', maxzoom: 14, data: './data/bogus-mask.geojson' },
+      boundary: { type: 'geojson', maxzoom: 14, data: './data/bogus-boundary.geojson' },
+      lifts: { type: 'geojson', maxzoom: 14, data: d.lifts },
+      liftlabels: { type: 'geojson', maxzoom: 14, data: d.liftLabels },
+      liftlines: { type: 'geojson', maxzoom: 14, data: d.liftLines },
+      pois: { type: 'geojson', maxzoom: 14, data: d.pois },
+      track: { type: 'geojson', maxzoom: 14, data: EMPTY },
+      replay: { type: 'geojson', maxzoom: 14, data: EMPTY },
+      route: { type: 'geojson', maxzoom: 14, data: EMPTY },
     },
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': '#18202b' } },
@@ -239,8 +239,10 @@ export function buildStyle(d: StyleData): StyleSpecification {
 export const MARKERS = ['mk-lodge', 'mk-summit', 'mk-lift-top', 'mk-lift-base', 'mk-route-start', 'mk-route-end'];
 export function addMarkerImages(map: MLMap, only?: string) {
   const pr = Math.min(3, Math.max(1, Math.round(window.devicePixelRatio || 1)));
+  const pending: Promise<unknown>[] = [];
   for (const id of MARKERS) {
     if ((only && only !== id) || map.hasImage(id)) continue;
-    map.loadImage('./markers/' + id + (pr > 1 ? '@' + pr + 'x' : '') + '.png').then((img) => { if (!map.hasImage(id)) map.addImage(id, img.data, { pixelRatio: pr }); }).catch(() => {});
+    pending.push(map.loadImage('./markers/' + id + (pr > 1 ? '@' + pr + 'x' : '') + '.png').then((img) => { if (!map.hasImage(id)) map.addImage(id, img.data, { pixelRatio: pr }); }).catch(() => {}));
   }
+  return Promise.all(pending);
 }

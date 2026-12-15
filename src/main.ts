@@ -1,11 +1,11 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
-import maplibregl from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
 import { Dem, M2FT, MPS2MPH, haversine, bearing as brg, compass8 } from './dem';
 import { Gps, Recorder, Simulator, type Fix, type SimRoute } from './tracker';
 import { addSession, deleteSession, loadSessions, thin, toGpx, download, type Session, type TrackPoint } from './storage';
 import { I, diffIcon } from './icons';
-import { buildStyle, addMarkerImages, GROUPS, groupOf, groupInfo, MAJOR_POIS, speedHex, type Group, applyLineScale, pitchK } from './map';
+import { buildStyle, addMarkerImages, MARKERS, GROUPS, groupOf, groupInfo, MAJOR_POIS, speedHex, type Group, applyLineScale, pitchK } from './map';
 import type { GoogleView } from './google';
 import { installDemProtocol, sunAt, fmtHour } from './demsource';
 import { installV8, type CardAct } from './features';
@@ -86,10 +86,11 @@ async function boot() {
     container: 'map',
     style: buildStyle({ ribbons, trails, lifts, liftLabels, liftLines: liftLinesFC, pois, slopeBounds: slopeMeta.bounds }),
     ...(willIntro ? introStart(homeView()) : { center: bb.getCenter(), zoom: mobile() ? 13.4 : 13.9, pitch: 62, bearing: VIEW_BEARING }), maxPitch: 85, minZoom: 11.3, maxZoom: 18.5, maxBounds: [[-116.24, 43.69], [-115.94, 43.85]],
-    attributionControl: false, canvasContextAttributes: { antialias: true }, fadeDuration: 220, dragRotate: true, pitchWithRotate: true, touchPitch: true,
+    pixelRatio: Math.min(window.devicePixelRatio || 1, 2), attributionControl: false, canvasContextAttributes: { antialias: true }, fadeDuration: 220, dragRotate: true, pitchWithRotate: true, touchPitch: true,
   } as any);
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
-  map.on('styleimagemissing', (e: any) => addMarkerImages(map, e.id));
+  // v9.3: MapLibre v6 treats styleimagemissing as notify-only; the resolver loads marker images on demand
+  map.setMissingStyleImageResolver(async (id: string) => { if (MARKERS.includes(id)) await addMarkerImages(map, id); });
   (window as any).bb3d = { map, dem };
   let v8: Awaited<ReturnType<typeof installV8>> | null = null;
 
@@ -130,6 +131,62 @@ async function boot() {
   };
   map.on('pitch', liftLabelMode); map.on('load', liftLabelMode); map.on('style.load', liftLabelMode);
   $<HTMLInputElement>('lLabels').addEventListener('change', () => { liftMode = ''; liftLabelMode(); });
+  // v9.3: keep labels out from under the UI panels again (v9.2 removed the v9.1 check because it caused lag).
+  // MapLibre has no collision inset, so once the camera has settled we check which labels are drawn beneath
+  // each panel and hide those names. Cheap version: no idle trigger, never while the map is moving, 250 ms
+  // settle, and ONE queryRenderedFeatures per panel rect covering all label layers. At most 3 passes per settle.
+  const CHROME = ['#brand', '#badge', '#wxPill', '#stack', '#dock', '#telemetry', '.sheet.open', '#card', '#views:not(.hidden)', '#legend.on', '#intro'];
+  const CHROME_LAYERS = ['lift-label', 'lift-label-top', 'poi-minor', 'trail-label', 'nordic-label', 'contour-label', 'poi-major'];
+  const chromeHidden: Record<string, Set<string>> = {}; const chromeApplied: Record<string, any> = {};
+  const chromeStats = { runs: 0, queries: 0, ms: 0 }; (window as any).bb3dChrome = chromeStats;
+  const chromeRects = () => { const mr = map.getContainer().getBoundingClientRect(); const out: [number, number, number, number][] = [];
+    for (const sel of CHROME) for (const el of Array.from(document.querySelectorAll<HTMLElement>(sel))) {
+      const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity < 0.05) continue;
+      const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) continue;
+      if (r.width > innerWidth * 0.95 && r.height > innerHeight * 0.95) continue;
+      if (r.right < mr.left || r.left > mr.right || r.bottom < mr.top || r.top > mr.bottom) continue;
+      out.push([r.left - mr.left - 3, r.top - mr.top - 3, r.right - mr.left + 3, r.bottom - mr.top + 3]);
+    } return out; };
+  // base filter = whatever is on the layer now, unless that is the filter this check applied itself
+  const chromeBaseOf = (id: string) => { const cur = map.getFilter(id) ?? null; const ap = chromeApplied[id];
+    return ap && JSON.stringify(ap.filter) === JSON.stringify(cur) ? ap.base : cur; };
+  const chromeSet = (id: string, hidden: Set<string>) => {
+    const base = chromeBaseOf(id); chromeHidden[id] = hidden;
+    if (!hidden.size) { chromeApplied[id] = null; map.setFilter(id, base); return; }
+    const ex = ['!', ['in', ['get', 'name'], ['literal', [...hidden]]]];
+    const f = base ? ['all', base, ex] : ex; chromeApplied[id] = { base, filter: f }; map.setFilter(id, f as any);
+  };
+  let chromePass = 0;
+  const applyChrome = () => {
+    if (map.isMoving()) return;
+    const t0 = performance.now(); chromeStats.runs++;
+    const rects = chromeRects();
+    const live = CHROME_LAYERS.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+    const found: Record<string, Set<string>> = {}; for (const id of CHROME_LAYERS) found[id] = chromeHidden[id] ?? new Set();
+    const c = map.getContainer(); const W = c.clientWidth, H = c.clientHeight;
+    if (live.length) for (const [x0, y0, x1, y1] of rects) {
+      chromeStats.queries++;
+      for (const f of map.queryRenderedFeatures([[Math.max(0, x0), Math.max(0, y0)], [Math.min(W, x1), Math.min(H, y1)]], { layers: live })) {
+        const n = f.properties?.name; const lid = (f as any).layer?.id; if (n != null && lid && found[lid]) found[lid].add(String(n));
+      }
+    }
+    let changed = false;
+    for (const id of live) { const prev = chromeHidden[id] ?? new Set<string>(); if (found[id].size !== prev.size) { chromeSet(id, found[id]); changed = true; } }
+    chromeStats.ms += performance.now() - t0;
+    // hiding a label can let another one be placed under a panel: re-check a couple of times at most
+    if (changed && ++chromePass < 3) window.setTimeout(applyChrome, 150); else chromePass = 0;
+  };
+  const resetChrome = () => { for (const id of CHROME_LAYERS) if (map.getLayer(id) && chromeHidden[id]?.size) chromeSet(id, new Set()); };
+  let chromeSettle = 0;
+  const scheduleChrome = (reset: boolean) => { window.clearTimeout(chromeSettle); chromeSettle = window.setTimeout(() => {
+    if (map.isMoving()) return; chromePass = 0; if (reset) resetChrome(); window.setTimeout(applyChrome, 80); }, 250); };
+  map.on('moveend', () => scheduleChrome(true));
+  map.on('pitchend', () => scheduleChrome(true));
+  map.once('idle', () => scheduleChrome(false));
+  let chromeMut = 0;
+  new MutationObserver(() => { window.clearTimeout(chromeMut); chromeMut = window.setTimeout(() => scheduleChrome(true), 50); })
+    .observe(document.body, { attributes: true, subtree: true, attributeFilter: ['class'] });
+  window.addEventListener('resize', () => scheduleChrome(true));
  map.on('load', relines); map.on('style.load', relines);
   $('tCompass').onclick = () => map.easeTo({ bearing: 0, duration: 700 });
   $('tTable').innerHTML = I.cube;

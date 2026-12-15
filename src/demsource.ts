@@ -1,6 +1,6 @@
 // Hybrid DEM protocol: USGS 3DEP 1 m lidar Terrarium tiles bundled for the resort (z13–16),
 // AWS Terrarium everywhere else, with smooth bilinear upsampling for z16 tiles outside lidar coverage.
-import maplibregl from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
 
 const AWS = (z: number, x: number, y: number) => 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/' + z + '/' + x + '/' + y + '.png';
 const LOCAL = (z: number, x: number, y: number) => './dem/' + z + '/' + x + '/' + y + '.png';

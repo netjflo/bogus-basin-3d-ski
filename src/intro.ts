@@ -27,7 +27,7 @@ export function playIntro(map: MLMap, target: FlyToOptions, onDone?: () => void)
   document.body.appendChild(el);
   requestAnimationFrame(() => el.classList.add('show'));
   let ended = false;
-  const settle = () => { const t = map.getTerrain(); if (t && !(map.transform as any).elevation) { map.setTerrain(null); map.setTerrain(t); } };
+  const settle = () => { const t = map.getTerrain(); if (t && !(map as any).getCameraTargetElevation?.()) { map.setTerrain(null); map.setTerrain(t); } };
   const end = (skip: boolean) => {
     if (ended) return; ended = true;
     if ((el.querySelector('#introOff') as HTMLInputElement).checked) setIntroDisabled(true);
