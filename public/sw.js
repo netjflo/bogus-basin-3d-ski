@@ -1,6 +1,6 @@
 // Bogus Basin 3D service worker: network-first for pages, stale-while-revalidate for app assets + data,
 // plus a bounded runtime cache for terrain/imagery/glyph tiles so recently viewed areas work with weak signal.
-const APP = 'bb3d-app-v94';
+const APP = 'bb3d-app-v941';
 const TILES = 'bb3d-tiles-v94';
 const MAX_TILES = 3000;
 let puts = 0;
