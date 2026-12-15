@@ -8,10 +8,10 @@ export const GLYPHS = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.p
 
 export type Group = 'green' | 'blue' | 'black' | 'double' | 'freeride' | 'nordic' | 'backcountry';
 export const GROUPS: { id: Group; label: string; long: string; color: string; casing: string }[] = [
-  { id: 'green', label: 'Green', long: 'Beginner', color: '#38c47e', casing: 'rgba(4,22,14,0.72)' },
-  { id: 'blue', label: 'Blue', long: 'Intermediate', color: '#4690ec', casing: 'rgba(3,14,34,0.72)' },
-  { id: 'black', label: 'Black', long: 'Advanced', color: '#14161b', casing: 'rgba(246,248,252,0.92)' },
-  { id: 'double', label: 'Double Black', long: 'Expert', color: '#14161b', casing: 'rgba(240,72,98,0.92)' },
+  { id: 'green', label: 'Green', long: 'Beginner', color: '#3bb273', casing: 'rgba(6,18,12,0.5)' },
+  { id: 'blue', label: 'Blue', long: 'Intermediate', color: '#3f84e6', casing: 'rgba(4,12,28,0.5)' },
+  { id: 'black', label: 'Black', long: 'Advanced', color: '#121418', casing: 'rgba(240,243,248,0.6)' },
+  { id: 'double', label: 'Double Black', long: 'Expert', color: '#121418', casing: 'rgba(214,92,112,0.6)' },
   { id: 'freeride', label: 'Park / Off-piste', long: 'Terrain park / freeride', color: '#e9a83c', casing: 'rgba(36,20,0,0.7)' },
   { id: 'nordic', label: 'Nordic', long: 'Nordic / snowshoe', color: '#c6b8f2', casing: 'rgba(16,8,40,0.55)' },
   { id: 'backcountry', label: 'Backcountry', long: 'Uphill / ski-touring route', color: '#ff8a1f', casing: 'rgba(40,14,0,0.9)' },
@@ -88,6 +88,8 @@ const LIFT_SHORT: ExpressionSpecification = ['let', 'n', ['coalesce', ['get', 'n
 export const SNOW_BOUNDS = { west: -116.118, east: -116.05399683, north: 43.788, south: 43.75000148 };
 export interface StyleData { ribbons: any; trails: any; lifts: any; liftLabels: any; liftLines: any; pois: any; slopeBounds: { west: number; south: number; east: number; north: number } }
 
+export const SLOPE_URL = './data/bogus-slope-overlay.png';
+const SLOPE_PLACEHOLDER = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 export function buildStyle(d: StyleData): StyleSpecification {
   const b = d.slopeBounds;
   return {
@@ -101,13 +103,13 @@ export function buildStyle(d: StyleData): StyleSpecification {
       'relief-ao': { type: 'image', url: './data/relief-ao.webp', coordinates: [[b.west, b.north], [b.east, b.north], [b.east, b.south], [b.west, b.south]] },
       'relief-sun': { type: 'image', url: './data/relief-sun.webp', coordinates: [[b.west, b.north], [b.east, b.north], [b.east, b.south], [b.west, b.south]] },
       contours: { type: 'geojson', maxzoom: 14, data: { type: 'FeatureCollection', features: [] } }, // v9: loaded lazily (2.1 MB; invisible below z 13.6)
-      slope: { type: 'image', url: './data/bogus-slope-overlay.png', coordinates: [[b.west, b.north], [b.east, b.north], [b.east, b.south], [b.west, b.south]] },
-      trails: { type: 'geojson', maxzoom: 14, data: d.trails, attribution: 'Trails & lifts © OpenStreetMap contributors' },
-      ribbons: { type: 'geojson', maxzoom: 14, data: d.ribbons },
+      slope: { type: 'image', url: SLOPE_PLACEHOLDER, /* v10: real image loaded on first toggle */ coordinates: [[b.west, b.north], [b.east, b.north], [b.east, b.south], [b.west, b.south]] },
+      trails: { type: 'geojson', maxzoom: 18, data: d.trails, attribution: 'Trails & lifts © OpenStreetMap contributors' },
+      ribbons: { type: 'geojson', maxzoom: 18, data: d.ribbons },
       'run-snow': { type: 'image', url: './data/run-snow.webp', coordinates: [[SNOW_BOUNDS.west, SNOW_BOUNDS.north], [SNOW_BOUNDS.east, SNOW_BOUNDS.north], [SNOW_BOUNDS.east, SNOW_BOUNDS.south], [SNOW_BOUNDS.west, SNOW_BOUNDS.south]] },
       mask: { type: 'geojson', maxzoom: 14, data: './data/bogus-mask.geojson' },
       boundary: { type: 'geojson', maxzoom: 14, data: './data/bogus-boundary.geojson' },
-      lifts: { type: 'geojson', maxzoom: 14, data: d.lifts },
+      lifts: { type: 'geojson', maxzoom: 18, data: d.lifts },
       liftlabels: { type: 'geojson', maxzoom: 14, data: d.liftLabels },
       liftlines: { type: 'geojson', maxzoom: 14, data: d.liftLines },
       pois: { type: 'geojson', maxzoom: 14, data: d.pois },
@@ -117,24 +119,24 @@ export function buildStyle(d: StyleData): StyleSpecification {
     },
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': '#18202b' } },
-      { id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-saturation': 0.12, 'raster-contrast': 0.18, 'raster-brightness-min': 0.02, 'raster-fade-duration': 250 } },
+      { id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-saturation': 0.06, 'raster-contrast': 0.06, 'raster-brightness-min': 0.02, 'raster-fade-duration': 250 } },
       { id: 'topo', type: 'raster', source: 'topo', layout: { visibility: 'none' }, paint: { 'raster-fade-duration': 250 } },
       { id: 'relief-ao', type: 'raster', source: 'relief-ao', paint: { 'raster-opacity': 0.8, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } },
-      { id: 'relief-sun', type: 'raster', source: 'relief-sun', paint: { 'raster-opacity': 0.75, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } },
+      { id: 'relief-sun', type: 'raster', source: 'relief-sun', paint: { 'raster-opacity': 0.55, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } },
       { id: 'hillshade', type: 'hillshade', source: 'hs', paint: {
         'hillshade-exaggeration': 0.4, 'hillshade-illumination-direction': 220, 'hillshade-illumination-anchor': 'map',
         'hillshade-shadow-color': 'rgba(10, 24, 52, 0.85)', 'hillshade-highlight-color': 'rgba(255, 238, 205, 0.55)', 'hillshade-accent-color': 'rgba(18, 30, 48, 0.6)' } },
       { id: 'slope', type: 'raster', source: 'slope', layout: { visibility: 'none' }, paint: { 'raster-opacity': 0.58, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } },
       { id: 'contour-minor', type: 'line', source: 'contours', minzoom: 14.4, filter: ['==', ['get', 'i'], 0], layout: { 'line-join': 'round' },
-        paint: { 'line-color': 'rgba(255, 248, 235, 0.9)', 'line-width': ['interpolate', ['linear'], ['zoom'], 14.4, 0.35, 17, 0.8], 'line-opacity': ['interpolate', ['linear'], ['zoom'], 14.4, 0, 15.2, 0.2, 17, 0.28] } },
+        paint: { 'line-color': 'rgba(255, 248, 235, 0.9)', 'line-width': ['interpolate', ['linear'], ['zoom'], 14.4, 0.35, 17, 0.8], 'line-opacity': ['interpolate', ['linear'], ['zoom'], 14.4, 0, 15.2, 0.1, 17, 0.16] } },
       { id: 'contour-index', type: 'line', source: 'contours', minzoom: 13.6, filter: ['==', ['get', 'i'], 1], layout: { 'line-join': 'round' },
-        paint: { 'line-color': 'rgba(255, 240, 215, 1)', 'line-width': ['interpolate', ['linear'], ['zoom'], 13.6, 0.5, 15, 0.9, 17, 1.5], 'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.6, 0, 14.2, 0.32, 16, 0.45] } },
+        paint: { 'line-color': 'rgba(255, 240, 215, 1)', 'line-width': ['interpolate', ['linear'], ['zoom'], 13.6, 0.5, 15, 0.9, 17, 1.5], 'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.6, 0, 14.2, 0.18, 16, 0.28] } },
 
       // tabletop focus: subdued, cooler surroundings with a feathered edge and a soft rim
       // painted run corridors, rendered in Blender over the lidar mesh from the smoothed centrelines + width model
       { id: 'run-snow', type: 'raster', source: 'run-snow', paint: { 'raster-opacity': 0.76, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } },
       { id: 'mask-fill', type: 'fill', source: 'mask', paint: { 'fill-color': '#0e1826', 'fill-opacity': ['min', 0.66, ['*', ['get', 'o'], 1.65]], 'fill-antialias': false } },
-      { id: 'rim-glow', type: 'line', source: 'boundary', layout: { 'line-join': 'round' }, paint: { 'line-color': '#cfe6ff', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 6, 16, 18], 'line-blur': ['interpolate', ['linear'], ['zoom'], 12, 5, 16, 14], 'line-opacity': 0.2 } },
+      { id: 'rim-glow', type: 'line', source: 'boundary', layout: { 'line-join': 'round' }, paint: { 'line-color': '#cfe6ff', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 6, 16, 18], 'line-blur': ['interpolate', ['linear'], ['zoom'], 12, 5, 16, 14], 'line-opacity': 0.1 } },
       { id: 'rim', type: 'line', source: 'boundary', layout: { 'line-join': 'round' }, paint: { 'line-color': 'rgba(225, 238, 255, 0.5)', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1, 16, 1.6] } },
       // ski runs: true-width ribbons from the cleared-corridor audit
       { id: 'ribbon-sel', type: 'fill', source: 'ribbons', filter: ['==', ['get', 'name'], '__none__'], paint: { 'fill-color': '#ffffff', 'fill-opacity': 0.16 } },
@@ -159,22 +161,22 @@ export function buildStyle(d: StyleData): StyleSpecification {
 
       // lifts: transit-style crimson/white
       { id: 'lift-sel-glow', type: 'line', source: 'lifts', filter: ['==', ['get', 'name'], '__none__'], paint: { 'line-color': '#ffffff', 'line-width': LW('lift-sel-glow'), 'line-blur': 5, 'line-opacity': 0.5 } },
-      { id: 'lift-casing', type: 'line', source: 'lifts', filter: LINE, layout: { 'line-cap': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': LW('lift-casing'), 'line-opacity': 0.82, 'line-blur': 0.4 } },
+      { id: 'lift-casing', type: 'line', source: 'lifts', filter: LINE, layout: { 'line-cap': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': LW('lift-casing'), 'line-opacity': 0.6, 'line-blur': 0.4 } },
       { id: 'lift-line', type: 'line', source: 'lifts', filter: LINE, layout: { 'line-cap': 'round' }, paint: { 'line-color': '#c4485a', 'line-width': LW('lift-line') } },
       { id: 'lift-tower', type: 'circle', source: 'lifts', minzoom: 14.6, filter: ['==', ['get', 'type'], 'pylon'],
         paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.6, 1.1, 18, 2.6], 'circle-color': '#ffffff', 'circle-stroke-color': '#c4485a', 'circle-stroke-width': 0.9, 'circle-pitch-alignment': 'map' } },
       { id: 'lift-hit', type: 'line', source: 'lifts', filter: LINE, paint: { 'line-color': '#000', 'line-width': 22, 'line-opacity': 0 } },
 
       // v8 directions: soft white halo, luminous core, lifts dashed
-      { id: 'route-halo', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': W(9, 12, 18, 30), 'line-blur': 6, 'line-opacity': 0.38 } },
-      { id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0b1324', 'line-width': W(4.6, 6.2, 9, 15), 'line-opacity': 0.75 } },
-      { id: 'route-line', type: 'line', source: 'route', filter: ['!=', ['get', 'k'], 'lift'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#7fe3ff', 'line-width': W(2.6, 3.8, 6, 10) } },
-      { id: 'route-lift', type: 'line', source: 'route', filter: ['==', ['get', 'k'], 'lift'], layout: { 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': '#ffd479', 'line-width': W(2.6, 3.8, 6, 10), 'line-dasharray': [1.2, 1.1] } },
+      { id: 'route-halo', type: 'line', source: 'route', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': W(9, 12, 18, 30), 'line-blur': 6, 'line-opacity': 0.38 } },
+      { id: 'route-casing', type: 'line', source: 'route', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0b1324', 'line-width': W(4.6, 6.2, 9, 15), 'line-opacity': 0.75 } },
+      { id: 'route-line', type: 'line', source: 'route', filter: ['!=', ['get', 'k'], 'lift'], layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#7fe3ff', 'line-width': W(2.6, 3.8, 6, 10) } },
+      { id: 'route-lift', type: 'line', source: 'route', filter: ['==', ['get', 'k'], 'lift'], layout: { visibility: 'none', 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': '#ffd479', 'line-width': W(2.6, 3.8, 6, 10), 'line-dasharray': [1.2, 1.1] } },
       // recorded / replayed tracks
-      { id: 'track-glow', type: 'line', source: 'track', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': speedColor, 'line-width': W(8, 10, 16, 26), 'line-blur': 7, 'line-opacity': 0.55 } },
-      { id: 'track-core', type: 'line', source: 'track', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': speedColor, 'line-width': W(2.4, 3.4, 5.5, 9) } },
-      { id: 'replay-glow', type: 'line', source: 'replay', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': speedColor, 'line-width': W(8, 10, 16, 26), 'line-blur': 7, 'line-opacity': 0.5 } },
-      { id: 'replay-core', type: 'line', source: 'replay', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': speedColor, 'line-width': W(2.4, 3.4, 5.5, 9) } },
+      { id: 'track-glow', type: 'line', source: 'track', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': speedColor, 'line-width': W(8, 10, 16, 26), 'line-blur': 7, 'line-opacity': 0.55 } },
+      { id: 'track-core', type: 'line', source: 'track', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': speedColor, 'line-width': W(2.4, 3.4, 5.5, 9) } },
+      { id: 'replay-glow', type: 'line', source: 'replay', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': speedColor, 'line-width': W(8, 10, 16, 26), 'line-blur': 7, 'line-opacity': 0.5 } },
+      { id: 'replay-core', type: 'line', source: 'replay', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': speedColor, 'line-width': W(2.4, 3.4, 5.5, 9) } },
 
       // labels: native collision-free symbols, occluded by terrain
       { id: 'contour-label', type: 'symbol', source: 'contours', minzoom: 15.2, filter: ['==', ['get', 'i'], 1],

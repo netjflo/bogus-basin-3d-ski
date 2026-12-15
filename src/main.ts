@@ -5,7 +5,7 @@ import { Dem, M2FT, MPS2MPH, haversine, bearing as brg, compass8 } from './dem';
 import { Gps, Recorder, Simulator, type Fix, type SimRoute } from './tracker';
 import { addSession, deleteSession, loadSessions, thin, toGpx, download, type Session, type TrackPoint } from './storage';
 import { I, diffIcon } from './icons';
-import { buildStyle, addMarkerImages, MARKERS, GROUPS, groupOf, groupInfo, MAJOR_POIS, speedHex, type Group, applyLineScale, pitchK } from './map';
+import { buildStyle, addMarkerImages, MARKERS, GROUPS, groupOf, groupInfo, MAJOR_POIS, speedHex, type Group, applyLineScale, pitchK, SLOPE_URL } from './map';
 import type { GoogleView } from './google';
 import { installDemProtocol, sunAt, fmtHour } from './demsource';
 import { installV8, type CardAct } from './features';
@@ -89,6 +89,12 @@ async function boot() {
     pixelRatio: Math.min(window.devicePixelRatio || 1, 2), attributionControl: false, canvasContextAttributes: { antialias: true }, fadeDuration: 220, dragRotate: true, pitchWithRotate: true, touchPitch: true,
   } as any);
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
+  // v10 proto: an empty GeoJSON source still costs tile-pyramid work on every frame while its layers are visible.
+  // route / track / replay are empty most of the time, so their layers stay hidden until setData gives them features.
+  const GATED: Record<string, string[]> = { route: ['route-halo', 'route-casing', 'route-line', 'route-lift'], track: ['track-glow', 'track-core'], replay: ['replay-glow', 'replay-core'] };
+  const gate = () => { for (const sid of Object.keys(GATED)) { const src = map.getSource(sid) as any; if (!src || src.__gated) continue; src.__gated = true; const o = src.setData.bind(src);
+    src.setData = (d: any, ...rest: any[]) => { const on = !!(d && (d.features ? d.features.length : d.type)); for (const id of GATED[sid]) if (map.getLayer(id) && (map.getLayoutProperty(id, 'visibility') !== 'none') !== on) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'); return o(d, ...rest); }; } };
+  map.on('load', gate); map.on('style.load', gate);
   // v9.3: MapLibre v6 treats styleimagemissing as notify-only; the resolver loads marker images on demand
   map.setMissingStyleImageResolver(async (id: string) => { if (MARKERS.includes(id)) await addMarkerImages(map, id); });
   (window as any).bb3d = { map, dem };
@@ -137,6 +143,7 @@ async function boot() {
   // settle, and ONE queryRenderedFeatures per panel rect covering all label layers. At most 3 passes per settle.
   const CHROME = ['#brand', '#badge', '#wxPill', '#stack', '#dock', '#telemetry', '.sheet.open', '#card', '#views:not(.hidden)', '#legend.on', '#intro'];
   const CHROME_LAYERS = ['lift-label', 'lift-label-top', 'poi-minor', 'trail-label', 'nordic-label', 'contour-label', 'poi-major'];
+  const EDGE_LAYERS = ['lift-label-top', 'poi-minor', 'poi-major'];
   const chromeHidden: Record<string, Set<string>> = {}; const chromeApplied: Record<string, any> = {};
   const chromeStats = { runs: 0, queries: 0, ms: 0 }; (window as any).bb3dChrome = chromeStats;
   const chromeRects = () => { const mr = map.getContainer().getBoundingClientRect(); const out: [number, number, number, number][] = [];
@@ -154,35 +161,57 @@ async function boot() {
     const base = chromeBaseOf(id); chromeHidden[id] = hidden;
     if (!hidden.size) { chromeApplied[id] = null; map.setFilter(id, base); return; }
     const ex = ['!', ['in', ['get', 'name'], ['literal', [...hidden]]]];
-    const f = base ? ['all', base, ex] : ex; chromeApplied[id] = { base, filter: f }; map.setFilter(id, f as any);
+    const f = base ? ['all', base, ex] : ex; map.setFilter(id, f as any); chromeApplied[id] = { base, filter: map.getFilter(id) ?? f };
   };
   let chromePass = 0;
+  // v10 proto: same check, but time-sliced (one panel rect per slice, ~6 ms budget, a frame apart) and abandoned the moment a
+  // new gesture starts, so a finger that lands right after a settle never waits behind a batch of terrain-raycast queries.
+  let chromeGen = 0;
+  map.on('movestart', () => { chromeGen++; });
   const applyChrome = () => {
     if (map.isMoving()) return;
-    const t0 = performance.now(); chromeStats.runs++;
-    const rects = chromeRects();
+    const gen = ++chromeGen; chromeStats.runs++;
+    const c0 = map.getContainer(); const rects = chromeRects();
+    // v10: thin strips along the screen edges, so a point label (lodge, summit, lift name) that would be cut off by the edge is
+    // hidden like one under a panel. Line labels repeat along their run, so hiding one by name would drop the visible copies too.
+    const nPanel = rects.length;
+    rects.push([0, 0, 1, c0.clientHeight], [c0.clientWidth - 1, 0, c0.clientWidth, c0.clientHeight], [0, 0, c0.clientWidth, 1], [0, c0.clientHeight - 1, c0.clientWidth, c0.clientHeight]);
     const live = CHROME_LAYERS.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
-    const found: Record<string, Set<string>> = {}; for (const id of CHROME_LAYERS) found[id] = chromeHidden[id] ?? new Set();
+    // v10: copy the current set (sharing it made every pass look unchanged, so labels under panels were never hidden after a move)
+    const found: Record<string, Set<string>> = {}; for (const id of CHROME_LAYERS) found[id] = new Set(chromeHidden[id] ?? []);
     const c = map.getContainer(); const W = c.clientWidth, H = c.clientHeight;
-    if (live.length) for (const [x0, y0, x1, y1] of rects) {
-      chromeStats.queries++;
-      for (const f of map.queryRenderedFeatures([[Math.max(0, x0), Math.max(0, y0)], [Math.min(W, x1), Math.min(H, y1)]], { layers: live })) {
-        const n = f.properties?.name; const lid = (f as any).layer?.id; if (n != null && lid && found[lid]) found[lid].add(String(n));
+    let i = 0;
+    const finish = () => {
+      let changed = false;
+      for (const id of live) { const prev = chromeHidden[id] ?? new Set<string>(); if (found[id].size !== prev.size || [...found[id]].some((n) => !prev.has(n))) { chromeSet(id, found[id]); changed = true; } }
+      if (changed && ++chromePass < 3) window.setTimeout(applyChrome, 150); else chromePass = 0;
+    };
+    const step = () => {
+      if (gen !== chromeGen || map.isMoving()) return;
+      const t0 = performance.now();
+      while (live.length && i < rects.length && performance.now() - t0 < 6) {
+        const edge = i >= nPanel; const [x0, y0, x1, y1] = rects[i++]; chromeStats.queries++;
+        const layers = edge ? live.filter((id) => EDGE_LAYERS.includes(id)) : live; if (!layers.length) continue;
+        for (const f of map.queryRenderedFeatures([[Math.max(0, x0), Math.max(0, y0)], [Math.min(W, x1), Math.min(H, y1)]], { layers })) {
+          const n = f.properties?.name; const lid = (f as any).layer?.id; if (n != null && lid && found[lid]) found[lid].add(String(n));
+        }
       }
-    }
-    let changed = false;
-    for (const id of live) { const prev = chromeHidden[id] ?? new Set<string>(); if (found[id].size !== prev.size) { chromeSet(id, found[id]); changed = true; } }
-    chromeStats.ms += performance.now() - t0;
-    // hiding a label can let another one be placed under a panel: re-check a couple of times at most
-    if (changed && ++chromePass < 3) window.setTimeout(applyChrome, 150); else chromePass = 0;
+      chromeStats.ms += performance.now() - t0;
+      if (live.length && i < rects.length) window.setTimeout(step, 16); else finish();
+    };
+    step();
   };
   const resetChrome = () => { for (const id of CHROME_LAYERS) if (map.getLayer(id) && chromeHidden[id]?.size) chromeSet(id, new Set()); };
   let chromeSettle = 0;
-  const scheduleChrome = (reset: boolean) => { window.clearTimeout(chromeSettle); chromeSettle = window.setTimeout(() => {
-    if (map.isMoving()) return; chromePass = 0; if (reset) resetChrome(); window.setTimeout(applyChrome, 80); }, 250); };
-  map.on('moveend', () => scheduleChrome(true));
+  // v10: a pending reset survives a later no-reset request (an idle right after moveend must not cancel the reset)
+  let chromeReset = false;
+  const scheduleChrome = (reset: boolean) => { chromeReset = chromeReset || reset; window.clearTimeout(chromeSettle); chromeSettle = window.setTimeout(() => {
+    if (map.isMoving()) return; chromePass = 0; if (chromeReset) { chromeReset = false; resetChrome(); } window.setTimeout(applyChrome, 80); }, 250); };
+  // v10: labels placed after the settle check (tiles or marker images still arriving) are caught on the next few idles
+  let chromeIdle = 4;
+  map.on('idle', () => { if (chromeIdle > 0 && !map.isMoving()) { chromeIdle--; scheduleChrome(false); } });
+  map.on('moveend', () => { chromeIdle = 4; scheduleChrome(true); });
   map.on('pitchend', () => scheduleChrome(true));
-  map.once('idle', () => scheduleChrome(false));
   let chromeMut = 0;
   new MutationObserver(() => { window.clearTimeout(chromeMut); chromeMut = window.setTimeout(() => scheduleChrome(true), 50); })
     .observe(document.body, { attributes: true, subtree: true, attributeFilter: ['class'] });
@@ -265,7 +294,8 @@ async function boot() {
   $<HTMLInputElement>('lExag').oninput = (e) => { const v = +(e.target as HTMLInputElement).value; map.setTerrain({ source: 'dem', exaggeration: v }); $('lExagOut').textContent = v.toFixed(2) + '×'; };
   $<HTMLInputElement>('lSlopeOp').oninput = (e) => { const v = +(e.target as HTMLInputElement).value; map.setPaintProperty('slope', 'raster-opacity', v); $('lSlopeOpOut').textContent = Math.round(v * 100) + '%'; };
   let slopeOn = false;
-  const setSlope = (on: boolean) => { slopeOn = on; vis(['slope'], on); $('tSlope').classList.toggle('on', on); $<HTMLInputElement>('lSlope').checked = on; $('legend').classList.toggle('on', on); };
+  let slopeLoaded = false;
+  const setSlope = (on: boolean) => { if (on && !slopeLoaded) { slopeLoaded = true; (map.getSource('slope') as any)?.updateImage({ url: SLOPE_URL }); } slopeOn = on; vis(['slope'], on); $('tSlope').classList.toggle('on', on); $<HTMLInputElement>('lSlope').checked = on; $('legend').classList.toggle('on', on); };
   $<HTMLInputElement>('lSlope').onchange = (e) => setSlope((e.target as HTMLInputElement).checked);
   $('tSlope').onclick = () => setSlope(!slopeOn);
   document.querySelectorAll<HTMLButtonElement>('#baseSeg button').forEach((b) => (b.onclick = () => {
